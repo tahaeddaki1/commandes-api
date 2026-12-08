@@ -52,6 +52,27 @@ Détails et justifications : voir le dossier d'analyse et de conception.
 - Git : une branche par fonctionnalité livrée, créée depuis `main` à jour ; jamais de commit direct sur `main`. Fusion dans `main` (`git merge --ff-only`) puis suppression de la branche, uniquement sur demande. Pas de push sans demande.
 - Rester simple : la fiche préfère « un code clair, testé et dont vous comprenez les choix » à une solution ambitieuse.
 
+### Définition de « terminé » : aucun livrable sans test, vérification et revue
+Une fonctionnalité n'est rendue à l'utilisateur qu'après ces 5 étapes, dans l'ordre :
+1. **Tests** : les tests de la spécification (§4, §8) concernés sont écrits d'abord ; `./mvnw test` passe en entier.
+2. **Vérification réelle** : pour un endpoint, lancer l'application et l'appeler (`curl`) sur le cas nominal et au moins un cas d'erreur ; comparer au contrat (spécification §5 et §7). Pour un calculateur, les tests JUnit suffisent.
+3. **Revue de code** : `/code-review medium` sur le diff de la branche ; chaque constat est corrigé ou justifié.
+4. **Réflexion** : relire le diff contre la spécification et ce fichier ; lister ce qui n'est pas couvert, les hypothèses, ce qui n'a pas pu être vérifié.
+5. **Compte rendu avec preuves** : résultat des tests, appels `curl`, constats de revue et leur traitement. Une étape manquante est signalée ; le travail n'est alors pas présenté comme terminé.
+
+Pendant le travail : pas de commentaire à chaque étape, un seul compte rendu à la fin (étape 5). N'interrompre l'utilisateur que si une décision lui revient (cas absent de la spécification, remise en cause d'une décision verrouillée) ou en cas de blocage (outil en panne, erreur non résolue). Les messages d'étape éventuels tiennent en une ligne.
+
+La revue par l'IA ne remplace pas celle de l'utilisateur : chacune de ses corrections est notée pour le livrable 3.
+
+### Outillage
+- Skills : `source-driven-development` (vérifier dans la doc officielle Spring Boot 4.2 avant d'écrire config, tests d'intégration, `ProblemDetail`, `@Version`, `@Scheduled`) ; `tdd-skill` (chaque fonctionnalité) ; `/code-review medium` (avant chaque fusion) ; `debugging-and-error-recovery` (test en échec sans cause évidente). Ne pas utiliser `git-sync` : il contredit la règle git ci-dessus.
+- Les fichiers `.java` s'écrivent uniquement avec Write/Edit (jamais par redirection shell, `sed -i` ou `Set-Content`), pour passer par le contrôle ci-dessous.
+- Hooks (`.claude/settings.json`, scripts Node dans `.claude/hooks/`). Ce sont des **garde-fous au mieux**, pas une preuve : ils ne dispensent ni des tests ni de la revue.
+  - `garde-regles-java` : refuse un contenu Java avec `now()` sans `Clock`, `new BigDecimal(<littéral flottant>)`, Lombok/MapStruct, un import d'un autre package du projet dans `domain`, Spring/JPA dans un calculateur ; refuse les commandes shell qui écrivent un `.java`. Non détecté : `new BigDecimal(variableDouble)`, noms entièrement qualifiés sans `import`.
+  - `garde-commit-main` : refuse `git commit` sur `main`, et toute commande qui change de branche (ou utilise `git -C`) et commite en même temps.
+  - `tests-avant-livraison` (Stop) : si des `.java`, `.sql`, `.properties`, `.yml` ou le `pom.xml` diffèrent du dernier commit et n'ont pas déjà passé les tests, lance `./mvnw -q test` ; un échec empêche de rendre la main (une fois, puis avertissement pour éviter une boucle).
+  - Faux positif : corriger le script. Faux négatif découvert : l'ajouter au script et le noter comme correction.
+
 ## 8. Tests
 - Obligatoires (fiche) : remises, frais de port, stock, annulation. La liste minimale est dans la spécification, section 8.
 - Calculateurs : JUnit pur. Flux : `@SpringBootTest` + MockMvc.
