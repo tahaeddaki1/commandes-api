@@ -142,7 +142,7 @@ LIGNE_COMMANDE (#id_commande, #id_produit, quantite, prix_unitaire, poids_unitai
 | `PlanificateurExpiration` séparé du service, `@Scheduled(fixedDelay = 10 s)`. | Une transaction par commande. Un appel interne contournerait le proxy transactionnel. | – |
 | `java.time.Clock` injectée. | Tester les 15 min et les 24 h sans attendre. | `LocalDateTime.now()` en dur. |
 | Code en **français** (classes, méthodes, endpoints, JSON). Seuls les suffixes Spring restent en anglais. | Aligné sur la fiche et le modèle Merise. Décision de TAHA. | Code en anglais. |
-| Java 21, Spring Boot 4.2.0, Maven (wrapper), JUnit 5 + MockMvc. | Fiche (Java 21 minimum, Boot 4.2.0, JUnit). | Swagger (compatibilité Boot 4.2 non vérifiée). On fournira un fichier `requests.http`. |
+| Java 21, Spring Boot 4.2.0, Maven (wrapper), JUnit 6 + MockMvc. | Fiche (Java 21 minimum, Boot 4.2.0, JUnit). JUnit 6 est la version fournie par Spring Boot 4.2 (mise à jour du 2026-12-08 : le dossier indiquait JUnit 5). | Swagger (compatibilité Boot 4.2 non vérifiée). On fournira un fichier `requests.http`. |
 
 ## 2.3 Séquences : décisions techniques
 

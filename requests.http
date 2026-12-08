@@ -1,0 +1,82 @@
+# Requêtes de démonstration de l'API (remplace Swagger, voir le dossier de conception, partie 2.2).
+# Exécutables dans IntelliJ IDEA (client HTTP intégré) ou VS Code (extension REST Client).
+# Lancer l'application (./mvnw spring-boot:run), puis exécuter les requêtes DANS L'ORDRE sur une base fraîche :
+# les ids de commande (1, 2) supposent qu'aucune commande n'a encore été créée.
+# Données de départ : clients 1 STANDARD, 2 PREMIUM, 3 VIP ; produits 1 à 5 (le produit 5 n'a que 2 unités).
+# L'expiration automatique (15 min) n'est pas rejouable ici : elle est couverte par les tests.
+
+@base = http://localhost:8080
+
+### 1. Créer une commande (VIP, France) → 201, Location: /api/commandes/1
+# 2 × 120 € = 240 € ; −10 % VIP = 216 € ; > 100 € donc −5 % = 205,20 € ; > 150 € donc livraison offerte.
+POST {{base}}/api/commandes
+Content-Type: application/json
+
+{ "clientId": 3, "zoneLivraison": "FRANCE", "lignes": [ { "produitId": 3, "quantite": 2 } ] }
+
+### 2. Consulter la commande → 200, statut PENDING
+GET {{base}}/api/commandes/1
+
+### 3. Historique du client 3, plus récentes d'abord → 200
+GET {{base}}/api/clients/3/commandes
+
+### 4. Confirmer dans les 15 minutes → 200, statut CONFIRMED (stock inchangé)
+POST {{base}}/api/commandes/1/confirmer
+
+### 5. Confirmer une deuxième fois → 409 « déjà confirmée »
+POST {{base}}/api/commandes/1/confirmer
+
+### 6. Annuler une commande confirmée (moins de 24 h) → 200, statut CANCELLED, stock rendu
+POST {{base}}/api/commandes/1/annuler
+
+### 7. Annuler une deuxième fois → 409 « déjà annulée »
+POST {{base}}/api/commandes/1/annuler
+
+### 8. Créer une commande (PREMIUM, Europe, deux lignes du même produit fusionnées) → 201, id 2
+# 3 × 25 € = 75 € ; −5 % PREMIUM = 71,25 € (pas > 100 €) ; 1,5 kg → 2 kg : 5 + 2 × 3 = 11 € ; total 82,25 €.
+POST {{base}}/api/commandes
+Content-Type: application/json
+
+{ "clientId": 2, "zoneLivraison": "EUROPE", "lignes": [ { "produitId": 1, "quantite": 2 }, { "produitId": 1, "quantite": 1 } ] }
+
+### 9. Annuler une commande en attente → 200, statut CANCELLED, stock rendu
+POST {{base}}/api/commandes/2/annuler
+
+### 10. Stock insuffisant (produit 5 : 2 unités) → 409, aucun stock réservé
+POST {{base}}/api/commandes
+Content-Type: application/json
+
+{ "clientId": 1, "zoneLivraison": "MONDE", "lignes": [ { "produitId": 5, "quantite": 3 } ] }
+
+### 11. Client inconnu → 404
+POST {{base}}/api/commandes
+Content-Type: application/json
+
+{ "clientId": 99, "zoneLivraison": "FRANCE", "lignes": [ { "produitId": 1, "quantite": 1 } ] }
+
+### 12. Produit inconnu → 404 (ids manquants listés)
+POST {{base}}/api/commandes
+Content-Type: application/json
+
+{ "clientId": 1, "zoneLivraison": "FRANCE", "lignes": [ { "produitId": 98, "quantite": 1 }, { "produitId": 99, "quantite": 1 } ] }
+
+### 13. Requête invalide (zone absente, quantité 0) → 400, champs fautifs listés
+POST {{base}}/api/commandes
+Content-Type: application/json
+
+{ "clientId": 1, "lignes": [ { "produitId": 1, "quantite": 0 } ] }
+
+### 14. Zone inconnue → 400, valeurs acceptées indiquées
+POST {{base}}/api/commandes
+Content-Type: application/json
+
+{ "clientId": 1, "zoneLivraison": "LUNE", "lignes": [ { "produitId": 1, "quantite": 1 } ] }
+
+### 15. Commande inconnue → 404
+GET {{base}}/api/commandes/999
+
+### 16. Identifiant non numérique → 400
+GET {{base}}/api/commandes/abc
+
+### 17. Historique d'un client inconnu → 404
+GET {{base}}/api/clients/99/commandes

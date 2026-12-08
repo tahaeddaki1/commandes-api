@@ -5,8 +5,8 @@ Document opérationnel tiré du `Dossier analyse et conception.md` (le « pourqu
 > **Langue du code : français** (classes, méthodes, endpoints, JSON). Seuls les suffixes techniques Spring (`Controller`, `Service`, `Repository`) et les exceptions du framework restent en anglais.
 
 ## 1. Stack et lancement
-- Java 21, Spring Boot 4.2.0, Maven wrapper (`./mvnw`).
-- Starters : web, data-jpa, validation, test. Dépendance `com.h2database:h2` (runtime).
+- Java 21, Spring Boot 4.2.0, Maven wrapper (`./mvnw`). Tests : JUnit 6 (fourni par Boot 4.2) et MockMvc.
+- Starters : webmvc, data-jpa, validation, et leurs starters de test (`*-test`), séparés par module depuis Boot 4. Dépendance `com.h2database:h2` (runtime).
 - H2 en mémoire. `spring.jpa.hibernate.ddl-auto=none`. Le schéma vient de `schema.sql`, les données de départ de `data.sql`.
 - `@EnableScheduling`, porté par `config.PlanificationConfig` : actif par défaut, coupé en test par `commandes.planificateur.actif=false` (voir §6). Un bean `java.time.Clock` en **UTC** (`Clock.systemUTC()`), remplacé par une horloge fixe ou mutable en test. Les dates (`date_creation`, `dateCreation` en JSON) sont donc en UTC : en heure locale, le changement d'heure fausserait les délais de 15 min et de 24 h (décision du 2026-12-08).
 - **Interdit** : `LocalDateTime.now()` ou `Instant.now()` sans passer par la `Clock` injectée.
@@ -91,6 +91,8 @@ Tous les montants sont des `BigDecimal`, avec `setScale(2, RoundingMode.HALF_UP)
 
 ## 5. Endpoints
 
+Exemples exécutables de chaque endpoint, nominaux et d'erreur : `requests.http` à la racine (à la place de Swagger, dossier de conception 2.2).
+
 ### 5.1 `POST /api/commandes` : créer une commande
 Requête :
 ```json
@@ -108,7 +110,7 @@ Validation `@Valid` (400) : `clientId` non nul, `zoneLivraison` non nulle et con
    UPDATE produit SET stock_disponible = stock_disponible - :q WHERE id_produit = :id AND stock_disponible >= :q
    ```
    (`@Modifying`). S'il renvoie 0 : `StockInsuffisantException` (409, produit concerné). La transaction est annulée en entier.
-6. Créer la `Commande` : statut PENDING, `date_creation = LocalDateTime.now(clock)`, lignes avec **prix et poids copiés du produit**. Puis `save`.
+6. Créer la `Commande` : statut PENDING, `date_creation` = maintenant en UTC (à partir de la `Clock`, voir §1), lignes avec **prix et poids copiés du produit**. Puis `save`.
 7. Réponse **201**, `Location: /api/commandes/{id}`, corps `CommandeReponse`.
 
 ### 5.2 `GET /api/commandes/{id}` : consulter
@@ -121,7 +123,7 @@ Client inexistant : 404. Sinon 200 avec la liste de `CommandeReponse`, éventuel
 `@Transactional(noRollbackFor = ReservationExpireeException.class)` :
 1. `findById`, sinon 404.
 2. Si `statut != PENDING` : `TransitionInterditeException` (409).
-3. Si `now(clock) >= date_creation + 15 min` : pour chaque ligne `libererStock`, puis statut CANCELLED, `save`, et `ReservationExpireeException` (409). **La libération est conservée** grâce à `noRollbackFor`.
+3. Si maintenant en UTC (`CommandeService.maintenantUtc`) `>= date_creation + 15 min` : pour chaque ligne `libererStock`, puis statut CANCELLED, `saveAndFlush`, et `ReservationExpireeException` (409). **La libération est conservée** grâce à `noRollbackFor`.
 4. Sinon statut CONFIRMED, `save`. **Aucune action sur le stock.**
 5. Conflit `@Version` (`ObjectOptimisticLockingFailureException`) : 409.
 6. Réponse 200 avec `CommandeReponse`.
@@ -130,7 +132,7 @@ Client inexistant : 404. Sinon 200 avec la liste de `CommandeReponse`, éventuel
 `@Transactional` :
 1. `findById`, sinon 404.
 2. Si le statut n'est ni PENDING ni CONFIRMED : `TransitionInterditeException` (409, « déjà annulée »).
-3. Si `now(clock) >= date_creation + 24 h` : `DelaiAnnulationDepasseException` (409).
+3. Si maintenant en UTC (`CommandeService.maintenantUtc`) `>= date_creation + 24 h` : `DelaiAnnulationDepasseException` (409).
 4. Pour chaque ligne : `libererStock(id, q)`, puis :
    ```sql
    UPDATE produit SET stock_disponible = stock_disponible + :q WHERE id_produit = :id
