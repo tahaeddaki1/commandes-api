@@ -1,0 +1,632 @@
+{
+  "info": {
+    "name": "commandes-api",
+    "description": "API de gestion de commandes : les mêmes requêtes que requests.http, dans le même ordre.\nLancer l'application (./mvnw spring-boot:run), puis exécuter la collection dans l'ordre (Run collection).\nLes ids des commandes créées sont mémorisés (idCommandeVip, idCommandeEurope) : inutile de repartir d'une base fraîche.\nChaque requête vérifie son code HTTP attendu ; les créations vérifient aussi le montant total.\nL'expiration automatique (15 min) n'est pas rejouable ici : elle est couverte par les tests JUnit.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "base",
+      "value": "http://localhost:8080"
+    },
+    {
+      "key": "idCommandeVip",
+      "value": ""
+    },
+    {
+      "key": "idCommandeEurope",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "1. Créer une commande (VIP, France) → 201, Location: /api/commandes/1",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Code HTTP 201\", () => pm.response.to.have.status(201));",
+              "pm.collectionVariables.set(\"idCommandeVip\", pm.response.json().id);",
+              "pm.test(\"Location renseignée\", () => pm.response.to.have.header(\"Location\"));",
+              "pm.test(\"Montant total 205.2\", () => pm.expect(pm.response.json().montantTotal).to.eql(205.2));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{base}}/api/commandes",
+          "host": [
+            "{{base}}"
+          ],
+          "path": [
+            "api",
+            "commandes"
+          ]
+        },
+        "description": "2 × 120 € = 240 € ; −10 % VIP = 216 € ; > 100 € donc −5 % = 205,20 € ; > 150 € donc livraison offerte.",
+        "body": {
+          "mode": "raw",
+          "raw": "{ \"clientId\": 3, \"zoneLivraison\": \"FRANCE\", \"lignes\": [ { \"produitId\": 3, \"quantite\": 2 } ] }",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "2. Consulter la commande → 200, statut PENDING",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Code HTTP 200\", () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{base}}/api/commandes/{{idCommandeVip}}",
+          "host": [
+            "{{base}}"
+          ],
+          "path": [
+            "api",
+            "commandes",
+            "{{idCommandeVip}}"
+          ]
+        }
+      }
+    },
+    {
+      "name": "3. Historique du client 3, plus récentes d'abord → 200",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Code HTTP 200\", () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{base}}/api/clients/3/commandes",
+          "host": [
+            "{{base}}"
+          ],
+          "path": [
+            "api",
+            "clients",
+            "3",
+            "commandes"
+          ]
+        }
+      }
+    },
+    {
+      "name": "4. Confirmer dans les 15 minutes → 200, statut CONFIRMED (stock inchangé)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Code HTTP 200\", () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [],
+        "url": {
+          "raw": "{{base}}/api/commandes/{{idCommandeVip}}/confirmer",
+          "host": [
+            "{{base}}"
+          ],
+          "path": [
+            "api",
+            "commandes",
+            "{{idCommandeVip}}",
+            "confirmer"
+          ]
+        }
+      }
+    },
+    {
+      "name": "5. Confirmer une deuxième fois → 409 « déjà confirmée »",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Code HTTP 409\", () => pm.response.to.have.status(409));",
+              "pm.test(\"Réponse ProblemDetail\", () => pm.expect(pm.response.json()).to.have.property(\"detail\"));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [],
+        "url": {
+          "raw": "{{base}}/api/commandes/{{idCommandeVip}}/confirmer",
+          "host": [
+            "{{base}}"
+          ],
+          "path": [
+            "api",
+            "commandes",
+            "{{idCommandeVip}}",
+            "confirmer"
+          ]
+        }
+      }
+    },
+    {
+      "name": "6. Annuler une commande confirmée (moins de 24 h) → 200, statut CANCELLED, stock rendu",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Code HTTP 200\", () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [],
+        "url": {
+          "raw": "{{base}}/api/commandes/{{idCommandeVip}}/annuler",
+          "host": [
+            "{{base}}"
+          ],
+          "path": [
+            "api",
+            "commandes",
+            "{{idCommandeVip}}",
+            "annuler"
+          ]
+        }
+      }
+    },
+    {
+      "name": "7. Annuler une deuxième fois → 409 « déjà annulée »",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Code HTTP 409\", () => pm.response.to.have.status(409));",
+              "pm.test(\"Réponse ProblemDetail\", () => pm.expect(pm.response.json()).to.have.property(\"detail\"));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [],
+        "url": {
+          "raw": "{{base}}/api/commandes/{{idCommandeVip}}/annuler",
+          "host": [
+            "{{base}}"
+          ],
+          "path": [
+            "api",
+            "commandes",
+            "{{idCommandeVip}}",
+            "annuler"
+          ]
+        }
+      }
+    },
+    {
+      "name": "8. Créer une commande (PREMIUM, Europe, deux lignes du même produit fusionnées) → 201, id 2",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Code HTTP 201\", () => pm.response.to.have.status(201));",
+              "pm.collectionVariables.set(\"idCommandeEurope\", pm.response.json().id);",
+              "pm.test(\"Location renseignée\", () => pm.response.to.have.header(\"Location\"));",
+              "pm.test(\"Montant total 82.25\", () => pm.expect(pm.response.json().montantTotal).to.eql(82.25));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{base}}/api/commandes",
+          "host": [
+            "{{base}}"
+          ],
+          "path": [
+            "api",
+            "commandes"
+          ]
+        },
+        "description": "3 × 25 € = 75 € ; −5 % PREMIUM = 71,25 € (pas > 100 €) ; 1,5 kg → 2 kg : 5 + 2 × 3 = 11 € ; total 82,25 €.",
+        "body": {
+          "mode": "raw",
+          "raw": "{ \"clientId\": 2, \"zoneLivraison\": \"EUROPE\", \"lignes\": [ { \"produitId\": 1, \"quantite\": 2 }, { \"produitId\": 1, \"quantite\": 1 } ] }",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "9. Annuler une commande en attente → 200, statut CANCELLED, stock rendu",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Code HTTP 200\", () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [],
+        "url": {
+          "raw": "{{base}}/api/commandes/{{idCommandeEurope}}/annuler",
+          "host": [
+            "{{base}}"
+          ],
+          "path": [
+            "api",
+            "commandes",
+            "{{idCommandeEurope}}",
+            "annuler"
+          ]
+        }
+      }
+    },
+    {
+      "name": "10. Stock insuffisant (produit 5 : 2 unités) → 409, aucun stock réservé",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Code HTTP 409\", () => pm.response.to.have.status(409));",
+              "pm.test(\"Réponse ProblemDetail\", () => pm.expect(pm.response.json()).to.have.property(\"detail\"));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{base}}/api/commandes",
+          "host": [
+            "{{base}}"
+          ],
+          "path": [
+            "api",
+            "commandes"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{ \"clientId\": 1, \"zoneLivraison\": \"MONDE\", \"lignes\": [ { \"produitId\": 5, \"quantite\": 3 } ] }",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "11. Client inconnu → 404",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Code HTTP 404\", () => pm.response.to.have.status(404));",
+              "pm.test(\"Réponse ProblemDetail\", () => pm.expect(pm.response.json()).to.have.property(\"detail\"));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{base}}/api/commandes",
+          "host": [
+            "{{base}}"
+          ],
+          "path": [
+            "api",
+            "commandes"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{ \"clientId\": 99, \"zoneLivraison\": \"FRANCE\", \"lignes\": [ { \"produitId\": 1, \"quantite\": 1 } ] }",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "12. Produit inconnu → 404 (ids manquants listés)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Code HTTP 404\", () => pm.response.to.have.status(404));",
+              "pm.test(\"Réponse ProblemDetail\", () => pm.expect(pm.response.json()).to.have.property(\"detail\"));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{base}}/api/commandes",
+          "host": [
+            "{{base}}"
+          ],
+          "path": [
+            "api",
+            "commandes"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{ \"clientId\": 1, \"zoneLivraison\": \"FRANCE\", \"lignes\": [ { \"produitId\": 98, \"quantite\": 1 }, { \"produitId\": 99, \"quantite\": 1 } ] }",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "13. Requête invalide (zone absente, quantité 0) → 400, champs fautifs listés",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Code HTTP 400\", () => pm.response.to.have.status(400));",
+              "pm.test(\"Réponse ProblemDetail\", () => pm.expect(pm.response.json()).to.have.property(\"detail\"));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{base}}/api/commandes",
+          "host": [
+            "{{base}}"
+          ],
+          "path": [
+            "api",
+            "commandes"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{ \"clientId\": 1, \"lignes\": [ { \"produitId\": 1, \"quantite\": 0 } ] }",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "14. Zone inconnue → 400, valeurs acceptées indiquées",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Code HTTP 400\", () => pm.response.to.have.status(400));",
+              "pm.test(\"Réponse ProblemDetail\", () => pm.expect(pm.response.json()).to.have.property(\"detail\"));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{base}}/api/commandes",
+          "host": [
+            "{{base}}"
+          ],
+          "path": [
+            "api",
+            "commandes"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{ \"clientId\": 1, \"zoneLivraison\": \"LUNE\", \"lignes\": [ { \"produitId\": 1, \"quantite\": 1 } ] }",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "15. Commande inconnue → 404",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Code HTTP 404\", () => pm.response.to.have.status(404));",
+              "pm.test(\"Réponse ProblemDetail\", () => pm.expect(pm.response.json()).to.have.property(\"detail\"));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{base}}/api/commandes/999",
+          "host": [
+            "{{base}}"
+          ],
+          "path": [
+            "api",
+            "commandes",
+            "999"
+          ]
+        }
+      }
+    },
+    {
+      "name": "16. Identifiant non numérique → 400",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Code HTTP 400\", () => pm.response.to.have.status(400));",
+              "pm.test(\"Réponse ProblemDetail\", () => pm.expect(pm.response.json()).to.have.property(\"detail\"));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{base}}/api/commandes/abc",
+          "host": [
+            "{{base}}"
+          ],
+          "path": [
+            "api",
+            "commandes",
+            "abc"
+          ]
+        }
+      }
+    },
+    {
+      "name": "17. Historique d'un client inconnu → 404",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Code HTTP 404\", () => pm.response.to.have.status(404));",
+              "pm.test(\"Réponse ProblemDetail\", () => pm.expect(pm.response.json()).to.have.property(\"detail\"));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{base}}/api/clients/99/commandes",
+          "host": [
+            "{{base}}"
+          ],
+          "path": [
+            "api",
+            "clients",
+            "99",
+            "commandes"
+          ]
+        }
+      }
+    }
+  ]
+}

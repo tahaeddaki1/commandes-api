@@ -46,6 +46,8 @@ curl -X POST http://localhost:8080/api/commandes/1/annuler
 
 Le fichier [`requests.http`](requests.http) contient 17 requêtes (cas nominaux et erreurs), avec le résultat attendu de chacune. Il s'exécute dans IntelliJ IDEA ou VS Code (extension REST Client), dans l'ordre, sur une base fraîche.
 
+**Postman** : importer [`postman/commandes-api.postman_collection.json`](postman/commandes-api.postman_collection.json) (*Import* → choisir le fichier), application lancée, puis *Run collection*. Ce sont les mêmes 17 requêtes, dans le même ordre ; chacune vérifie son code HTTP (31 assertions au total, montants des créations compris). Les ids des commandes créées sont mémorisés dans les variables de la collection : elle se rejoue sans redémarrer l'application. L'adresse se change dans la variable `base`.
+
 ## Choix techniques
 
 **Architecture en couches** `api → service → repository`, plus `domain`, `scheduler` et `config`. Une architecture hexagonale aurait été trop lourde pour 5 endpoints (la fiche préfère un code clair à une solution ambitieuse).
