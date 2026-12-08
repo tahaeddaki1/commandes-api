@@ -24,7 +24,7 @@ Stack (spécification, section 1) : Java 21, Spring Boot 4.2.0, Maven wrapper (M
 
 ## 4. Structure du code
 `api` → `service` → `repository` (seul sens autorisé). `domain` (entités, énumérations, calculateurs, exceptions) ne dépend d'aucun autre package du projet : les entités portent les annotations JPA, les calculateurs restent en Java pur. `scheduler` appelle `service`. `config` fournit la `Clock`.
-Les entités ne sortent jamais de `service` : `api` ne manipule que des DTO.
+Les entités ne sortent jamais de `service` : `api` ne manipule que des DTO, rangés dans `service/dto` pour que `service` ne dépende jamais de `api`.
 
 ## 5. Conventions obligatoires
 - Code en **français** (classes, méthodes, endpoints, JSON). Seuls les suffixes Spring (`Controller`, `Service`, `Repository`) et les exceptions du framework restent en anglais.

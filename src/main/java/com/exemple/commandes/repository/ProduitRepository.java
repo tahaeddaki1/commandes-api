@@ -23,6 +23,10 @@ public interface ProduitRepository extends JpaRepository<Produit, Long> {
 			+ "WHERE p.id = :id AND p.stockDisponible >= :quantite")
 	int reserverStock(@Param("id") Long id, @Param("quantite") int quantite);
 
+	/** Stock lu en base (et non dans un {@code Produit} déjà chargé, périmé après reserverStock). */
+	@Query("SELECT p.stockDisponible FROM Produit p WHERE p.id = :id")
+	int lireStockDisponible(@Param("id") Long id);
+
 	/** Rend la quantité au stock (annulation, expiration ; spécification §5.4, §5.5 et §6). */
 	@Modifying
 	@Query("UPDATE Produit p SET p.stockDisponible = p.stockDisponible + :quantite WHERE p.id = :id")

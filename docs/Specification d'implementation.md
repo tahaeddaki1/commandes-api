@@ -13,14 +13,15 @@ Document opérationnel tiré du `Dossier analyse et conception.md` (le « pourqu
 
 ## 2. Packages
 ```
-api/         CommandeController, DTO (records), GestionnaireErreurs
+api/         CommandeController, GestionnaireErreurs
+service/dto/ CreerCommandeRequete, CommandeReponse (records)
 service/     CommandeService
 domain/      entités JPA, énumérations, CalculateurRemises, CalculateurFraisPort, exceptions métier
 repository/  ClientRepository, ProduitRepository, CommandeRepository
 scheduler/   PlanificateurExpiration
 config/      ClockConfig
 ```
-Dépendances autorisées : api → service → repository. Tous peuvent utiliser domain. **domain ne dépend d'aucun autre package du projet** (les entités portent les annotations JPA ; les calculateurs restent en Java pur, sans Spring ni base). Les entités ne sortent jamais de service : api ne manipule que des DTO.
+Dépendances autorisées : api → service → repository. Tous peuvent utiliser domain. **domain ne dépend d'aucun autre package du projet** (les entités portent les annotations JPA ; les calculateurs restent en Java pur, sans Spring ni base). Les entités ne sortent jamais de service : api ne manipule que des DTO. Les DTO sont dans `service/dto` (et non dans `api`) : le service les reçoit et les renvoie sans jamais dépendre de `api` (décision du 2026-12-08 ; le diagramme d'architecture et la séquence 04 les placent encore dans api).
 
 ## 3. Schéma (schema.sql)
 ```sql
@@ -160,6 +161,7 @@ Client inexistant : 404. Sinon 200 avec la liste de `CommandeReponse`, éventuel
 | `MethodArgumentNotValidException`, `HttpMessageNotReadableException` (énumération inconnue, JSON invalide) | 400 |
 | `ClientIntrouvableException`, `ProduitIntrouvableException`, `CommandeIntrouvableException` | 404 |
 | `StockInsuffisantException`, `TransitionInterditeException`, `ReservationExpireeException`, `DelaiAnnulationDepasseException`, `ObjectOptimisticLockingFailureException` | 409 |
+| Erreurs standard de Spring MVC : adresse inconnue, méthode non supportée, `Content-Type` non supporté, format de réponse refusé, paramètre de mauvais type | 404 / 405 / 415 / 406 / 400, comme Spring, avec titre et `detail` en français (décision du 2026-12-08 : un 500 ferait croire à une panne alors que la requête est fausse) |
 | Toute autre exception | 500, avec un message générique (aucune stack trace exposée) |
 
 Chaque réponse contient `status`, `title` et un `detail` lisible (par exemple « Stock insuffisant pour le produit 7 : 2 demandés, 1 disponible »).
