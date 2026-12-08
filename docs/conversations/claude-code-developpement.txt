@@ -1,0 +1,2392 @@
+ ▐▛███▛█   Claude Code v2.1.339
+▝▜██████▀  Opus 5.5 · Claude Pro
+ ▝▝   ▝▝   ~\Documents\Claude Code\Test technique\commandes-api
+
+  ⎿  Referenced file 
+     src\test\java\com\exemple\commandes\CommandesApiApplicationTests.java
+  ⎿  Referenced file 
+     src\test\java\com\exemple\commandes\scheduler\ExpirationCommandeTest.java
+  ⎿  Referenced file 
+     src\main\java\com\exemple\commandes\CommandesApiApplication.java
+  ⎿  Referenced file 
+     src\main\java\com\exemple\commandes\config\PlanificationConfig.java
+  ⎿  Referenced file 
+     src\main\java\com\exemple\commandes\scheduler\PlanificateurExpiration.java
+
+● 66/66 verts. Dernier contrôle réel : la date renvoyée doit être en UTC (une
+  heure de moins que l'heure de Paris).
+
+  Ran 2 shell commands (ctrl+o to expand)
+
+● Le lot 2 (confirmation et annulation) est prêt sur la branche
+  lot2-confirmation-annulation. Les 66 tests du projet passent. Rien n'est
+  commité.
+
+  Ce que contient le lot
+  - POST /api/commandes/{id}/confirmer :
+    - une commande non confirmée au bout de 15 min (pile 15 min compris) n'est
+      pas confirmée : elle est annulée, son stock est rendu, et la réponse est
+      409 ;
+    - grâce à noRollbackFor, cette annulation et ce stock rendu restent
+      enregistrés malgré l'erreur ;
+    - une confirmation dans les délais ne touche pas au stock.
+  - POST /api/commandes/{id}/annuler : fonctionne pour une commande en attente
+    ou confirmée, et rend le stock. L'annulation est refusée à partir de 24 h
+    (pile 24 h compris), ou si la commande est déjà annulée.
+  - 3 nouvelles exceptions, renvoyées en 409.
+  - Conflit de version en 409 : reporté du lot 1, il est maintenant traité.
+  - Horloge de test réglable (HorlogeMutable) : les délais se testent sans
+    attendre.
+
+  Preuves
+  - 12 nouveaux tests : chaque cas de la spécification §8, les bornes exactes
+    (14 min 59 s, 15 min, 23 h 59 min 59 s, 24 h), les 409 et les 404.
+  - Deux tests de concurrence sur la vraie base :
+    - une annulation fondée sur une lecture périmée échoue sans rendre le stock
+      ;
+    - une confirmation tardive fondée sur une lecture périmée ne rend pas le
+      stock une seconde fois.
+  - Les tests détectent bien les erreurs : j'ai introduit volontairement trois
+    erreurs, une à la fois :
+    - retirer noRollbackFor → 1 test échoue (la commande reste PENDING) ;
+    - remplacer >= par > → 2 tests échouent ;
+    - retirer @Version → le test de concurrence échoue.
+      Mon premier essai combinait les trois erreurs : sans @Version, la création
+      elle-même échouait, et le résultat ne prouvait rien. C'est pourquoi je
+      les ai refaites séparément. Le code d'origine est restauré, et j'ai
+      vérifié qu'il est identique.
+  - Appels curl sur l'application lancée : création, confirmation (200), seconde
+    confirmation (409), annulation d'une commande confirmée (200) puis seconde
+    annulation (409), annulation d'une commande en attente (200), confirmation
+    d'une commande annulée (409), commande inconnue (404). Le délai de 15 min
+    n'a pas été testé en direct : il aurait fallu attendre 15 min, il est
+    couvert par les tests.
+
+  Revue de code : 6 constats, tous traités
+  1. Important, tranché par vous : avec l'heure de Paris, le changement d'heure
+     faussait les délais d'une heure deux nuits par an. L'horloge est maintenant
+     en UTC :
+     - un test l'exige (il a échoué avant le changement) ;
+     - j'ai mis à jour la spécification §1 et le CLAUDE.md §5 ;
+     - la date renvoyée par l'API est donc en UTC : 20:51 au lieu de 21:51,
+       vérifié avec curl.
+  2. Libération du stock : elle se fait maintenant par ordre croissant d'id de
+     produit, comme la réservation, pour éviter que deux opérations simultanées
+     se bloquent mutuellement.
+  3. Conflit de version : il est intercepté sur la classe parente de Spring, et
+     donne donc 409 quelle que soit sa forme. Un test a échoué avant cette
+     correction.
+  4. Test de concurrence : il passe maintenant par le service, et vérifie que le
+     stock n'est jamais rendu deux fois.
+  5. HorlogeMutable.withZone : la copie créée par cette méthode avance
+     maintenant avec l'horloge d'origine.
+  6. Test HTTP : il n'importe plus l'entité Commande.
+
+  Un refus de l'outil pendant le travail
+  J'ai voulu modifier les tests Java par une commande shell (sed), et la
+  classification automatique l'a refusé. Elle avait raison : le CLAUDE.md impose
+  d'écrire le Java avec Write/Edit, pour que le hook le contrôle. J'ai refait
+  la modification avec Edit.
+
+  À noter pour le livrable 3
+  La correction sur le changement d'heure remet en cause la spécification
+  validée (Clock.systemDefaultZone()). C'est une limite de la conception
+  d'origine, trouvée par la revue de code et tranchée par vous.
+
+  Limites
+  - Les corrections faites après la revue (UTC, tri, classe parente) n'ont pas
+    eu de seconde revue. Elles sont petites et toutes couvertes par un test.
+  - Le JSON ne précise pas que dateCreation est en UTC : il n'y a pas de « Z » à
+    la fin. Je le documenterai dans le README.
+
+  Voulez-vous que je commite le lot 2 et que je le fusionne dans main ?
+
+✻ Cooked for 12m 24s · done 21:51
+
+> explique plus la deuxieme limite                                              
+
+● Le problème. La date est enregistrée et renvoyée sans fuseau horaire. Côté
+  Java, c'est un LocalDateTime : une date et une heure, sans rien qui dise de
+  quel fuseau il s'agit. Jackson l'écrit donc telle quelle :
+
+  "dateCreation": "2026-12-08T20:51:02.069524"
+
+  Depuis le passage en UTC, cette heure est en UTC. Mais rien dans le JSON ne le
+  dit. Un client qui lit 20:51 ne peut pas savoir s'il s'agit de 20:51 UTC ou
+  de 20:51 heure de Paris.
+
+  La conséquence. Un client qui la prendrait pour une heure locale se tromperait
+  :
+  - d'une heure en hiver : il afficherait 20:51 alors que la commande a été
+    passée à 21:51 à Paris ;
+  - de deux heures en été, en heure d'été (UTC+2).
+
+  S'il calcule lui-même la fin de la réservation (création + 15 min) pour
+  afficher un compte à rebours, il se trompe aussi d'une ou deux heures. Le
+  serveur, lui, reste juste : tous ses calculs se font en UTC. C'est uniquement
+  la lecture côté client qui est ambiguë.
+
+  Ce qu'il faudrait. La norme ISO 8601 prévoit un suffixe qui indique le fuseau
+  : Z pour UTC, ou un décalage comme +01:00.
+
+  "dateCreation": "2026-12-08T20:51:02.069524Z"
+
+  Avec ce Z, n'importe quelle bibliothèque (JavaScript new Date(...), Java
+  Instant.parse…) convertit la date correctement, sans documentation.
+
+  Deux façons de traiter la limite :
+  1. La documenter dans le README : « toutes les dates sont en UTC ». Aucun
+     code, mais le client doit lire la documentation.
+  2. Ajouter le Z dans le JSON (ma recommandation). Seul le DTO CommandeReponse
+     change : son champ dateCreation passe en OffsetDateTime, rempli par
+     commande.getDateCreation().atOffset(ZoneOffset.UTC).
+     - L'entité, la colonne SQL et les calculs ne bougent pas.
+     - C'est environ 3 lignes de code, plus la mise à jour des dates attendues
+       dans les tests.
+
+  Pourquoi je demande au lieu de le faire. L'exemple de CommandeReponse dans la
+  spécification §5 montre "dateCreation": "2026-12-08T18:00:00", sans Z. Ajouter
+  le suffixe change donc le contrat de l'API que vous aviez validé. C'est à
+  vous de décider.
+
+  Voulez-vous que j'ajoute le Z (option 2) dans le lot 2 avant le commit, ou que
+  je me contente de le documenter dans le README ?
+
+✻ Baked for 12s · done 21:54
+
+> ajoute le z                                                                   
+
+● Updated plan
+  ⎿  /plan to preview
+  ⎿  Error: You are not in plan mode. To enter plan mode, call the EnterPlanMode
+     tool first. If your plan was already approved, continue with 
+     implementation.
+
+● J'ajoute le Z. Je commence par le test, que je dois voir échouer.
+
+● Update(src\test\java\com\exemple\commandes\api\CreationConsultationCommandeTes
+        t.java)
+  ⎿  Added 2 lines, removed 2 lines
+      74          .andExpect(jsonPath("$.clientId").value(3))
+      75          .andExpect(jsonPath("$.statut").value("PENDING"))
+      76          .andExpect(jsonPath("$.zoneLivraison").value("FRANCE"))
+      77 -        .andExpect(jsonPath("$.dateCreation").value("2026-12-08
+         -T17:00:00.123456"))                                            
+      77 +        .andExpect(jsonPath("$.dateCreation").value("2026-12-08
+         +T17:00:00.123456Z"))                                           
+      78          .andExpect(jsonPath("$.montantTotal").value(153.26))
+      79          .andExpect(jsonPath("$.lignes", hasSize(2)))
+      80          .andExpect(jsonPath("$.lignes[?(@.produitId == 2)].prix
+          Unitaire").value(49.90))
+     ...
+      243          .andExpect(status().isOk())
+      244          .andExpect(jsonPath("$.id").value(id))
+      245          .andExpect(jsonPath("$.clientId").value(3))
+      246 -        .andExpect(jsonPath("$.dateCreation").value("2026-12-0
+          -8T17:00:00.123456"))                                          
+      246 +        .andExpect(jsonPath("$.dateCreation").value("2026-12-0
+          +8T17:00:00.123456Z"))                                         
+      247          .andExpect(jsonPath("$.lignes", hasSize(1)));
+      248    }
+      249 
+
+  Ran 1 shell command · 1 failed (ctrl+o to expand)
+
+● Rouge comme prévu. Je modifie le DTO.
+
+● Update(src\main\java\com\exemple\commandes\service\dto\CommandeReponse.java)
+  ⎿  Added 5 lines, removed 2 lines
+       9  import com.exemple.commandes.domain.StatutCommande;
+      10  import com.exemple.commandes.domain.ZoneLivraison;
+      11 
+      12 -/** Commande renvoyée par l'API (spécification §5, CommandeRepo
+         -nse). La version JPA n'est jamais exposée. */                  
+      12 +/**                                                            
+      13 + * Commande renvoyée par l'API (spécification §5, CommandeRepon
+         +se). La version JPA n'est jamais exposée.                      
+      14 + * dateCreation porte son fuseau (UTC, suffixe « Z » en JSON) :
+         + un client ne peut pas la prendre pour une heure locale.       
+      15 + */                                                            
+      16  public record CommandeReponse(
+      17      Long id,
+      18      Long clientId,
+      19      StatutCommande statut,
+      20      ZoneLivraison zoneLivraison,
+      18 -    LocalDateTime dateCreation,                                
+      21 +    OffsetDateTime dateCreation,                               
+      22      BigDecimal montantTotal,
+      23      List<Ligne> lignes) {
+      24 
+
+● Update(src\main\java\com\exemple\commandes\service\dto\CommandeReponse.java)
+  ⎿  Added 2 lines, removed 1 line
+      36          commande.getClient().getId(),
+      37          commande.getStatut(),
+      38          commande.getZoneLivraison(),
+      39 -        commande.getDateCreation(),                            
+      39 +        // Stockée en LocalDateTime UTC (horloge UTC, ClockConf
+         +ig) : on lui rattache simplement son fuseau.                   
+      40 +        commande.getDateCreation().atOffset(ZoneOffset.UTC),   
+      41          commande.getMontantTotal(),
+      42          commande.getLignes().stream().map(Ligne::depuis).toList
+          ());
+      43    }
+
+● Update(src\main\java\com\exemple\commandes\service\dto\CommandeReponse.java)
+  ⎿  Added 2 lines, removed 1 line
+      1  package com.exemple.commandes.service.dto;
+      2 
+      3  import java.math.BigDecimal;
+      4 -import java.time.LocalDateTime;                                 
+      4 +import java.time.OffsetDateTime;                                
+      5 +import java.time.ZoneOffset;                                    
+      6  import java.util.List;
+      7 
+      8  import com.exemple.commandes.domain.Commande;
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● 66/66 verts. Mise à jour de l'exemple dans la spécification §5, puis contrôle
+  curl.
+
+● Bash(cd "C:/Users/TAHA/Documents/Claude Code/Test technique/commandes-api" &&
+      F="docs/Specification d'implementation.md" && sed -i 's#"dateCreation":
+      "2026-12-08T18:…)
+  ⎿  ### CommandeReponse
+     Les dates sont en UTC, avec le suffixe ISO 8601 `Z` (décision du 2026-
+     12-08) : un client ne peut pas les prendre pour une heure locale.
+     … +9 lines (ctrl+o to expand)
+  ⎿  Updated docs\Specification d'implementation.md +2 -1
+      140  6. Réponse 200 avec `CommandeReponse`.
+      141 
+      142  ### CommandeReponse
+      143 +Les dates sont en UTC, avec le suffixe ISO 8601 `Z` (décision 
+          +du 2026-12-08) : un client ne peut pas les prendre pour une he
+          +ure locale.                                                   
+      144  ```json
+      145  { "id": 12, "clientId": 1, "statut": "PENDING", "zoneLivraison
+           ": "FRANCE",
+      145 -  "dateCreation": "2026-12-08T18:00:00", "montantTotal": 171.0
+          -0,                                                            
+      146 +  "dateCreation": "2026-12-08T17:00:00Z", "montantTotal": 171.
+          +00,                                                           
+      147    "lignes": [ { "produitId": 7, "quantite": 2, "prixUnitaire":
+            100.00, "poidsUnitaire": 0.500 } ] }
+      148  ```
+      149 
+  ⎿  (files that changed while this command ran, by the command or by 
+     another process; a convenience view, not a review or audit of the 
+     command)
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● Le Z est bien présent sur les trois endpoints ; je lance une revue ciblée des
+  fichiers modifiés depuis la première. · summary
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● Skill(code-review)
+  ⎿  Running in the background
+● Z ajouté, 66 tests verts, curl fait ; revue ciblée en cours.
+
+✻ Churned for 1m 38s · done 21:57
+
+● Agent "/code-review medium src/main/java/com/exemple/com…" finished · 1m 34s
+
+● Sur les 3 constats, je corrige les 3. Je commence par les tests qui doivent
+  échouer.
+
+● Update(src\test\java\com\exemple\commandes\api\ConfirmationAnnulationCommandeT
+        est.java)
+  ⎿  Added 5 lines, removed 1 line
+      45    private static final long PRODUIT = 4;
+      46    private static final int QUANTITE = 3;
+      47 
+      48 +  /**                                                          
+      49 +   * Volontairement en heure de Paris (et non en UTC comme la p
+         +roduction) : la date renvoyée doit rester                      
+      50 +   * l'instant réel en UTC, quel que soit le fuseau de l'horlog
+         +e injectée.                                                    
+      51 +   */                                                          
+      52    @TestConfiguration
+      53    static class Horloge {
+      54      @Bean
+      55      @Primary
+      56      HorlogeMutable horlogeDeTest() {
+      53 -      return new HorlogeMutable(DEPART, ZoneOffset.UTC);       
+      57 +      return new HorlogeMutable(DEPART, ZoneId.of("Europe/Paris
+         +"));                                                           
+      58      }
+      59    }
+      60 
+
+● Update(src\test\java\com\exemple\commandes\api\ConfirmationAnnulationCommandeT
+        est.java)
+  ⎿  Added 1 line, removed 1 line
+       9 
+      10  import java.time.Duration;
+      11  import java.time.Instant;
+      12 -import java.time.ZoneOffset;                                   
+      12 +import java.time.ZoneId;                                       
+      13 
+      14  import org.junit.jupiter.api.BeforeEach;
+      15  import org.junit.jupiter.api.Test;
+
+● Update(src\test\java\com\exemple\commandes\api\ConfirmationAnnulationCommandeT
+        est.java)
+  ⎿  Added 2 lines, removed 1 line
+      91 
+      92      confirmer(id)
+      93          .andExpect(status().isOk())
+      94 -        .andExpect(jsonPath("$.statut").value("CONFIRMED"));   
+      94 +        .andExpect(jsonPath("$.statut").value("CONFIRMED"))    
+      95 +        .andExpect(jsonPath("$.dateCreation").value("2026-12-08
+         +T17:00:00Z")); // DEPART, en UTC                               
+      96 
+      97      assertThat(statutEnBase(id)).isEqualTo("CONFIRMED");
+      98      assertThat(stock()).isEqualTo(stockApresCreation);
+
+● Update(src\test\java\com\exemple\commandes\api\ConfirmationAnnulationCommandeT
+        est.java)
+  ⎿  Added 17 lines
+      239    }
+      240 
+      241    /**
+      242 +   * Confirmation dans les délais fondée sur une lecture périm
+          +ée : une annulation a déjà rendu le stock.                    
+      243 +   * Le conflit doit apparaître dans la méthode (pas seulement
+          + au commit) et laisser la commande annulée.                   
+      244 +   */                                                         
+      245 +  @Test                                                       
+      246 +  void confirmerSurUneLecturePerimeeEchoueEtLaisseLaCommandeAn
+          +nulee() throws Exception {                                    
+      247 +    int stockInitial = stock();                               
+      248 +    long id = creerCommande();                                
+      249 +                                                              
+      250 +    assertThatThrownBy(() -> transactionPerimee(id, () -> comm
+          +andeService.annuler(id), () -> commandeService.confirmer(id)))
+      251 +        .isInstanceOf(ObjectOptimisticLockingFailureException.
+          +class)                                                        
+      252 +        .hasStackTraceContaining("CommandeService.confirmer");
+      253 +                                                              
+      254 +    assertThat(statutEnBase(id)).isEqualTo("CANCELLED");      
+      255 +    assertThat(stock()).isEqualTo(stockInitial);              
+      256 +  }                                                           
+      257 +                                                              
+      258 +  /**                                                         
+      259     * Lit la commande dans une transaction (version 0), fait pa
+           sser {@code concurrente} dans une transaction
+      260     * séparée qui valide (version 1), puis exécute {@code perim
+           ee} dans la première transaction, sur la lecture
+      261     * périmée gardée en cache par JPA.
+
+  Ran 1 shell command · 1 failed (ctrl+o to expand)
+
+● Les deux échecs attendus : la date sort à 18:00Z (fausse d'une heure) et le
+  conflit n'éclate qu'au commit, hors de confirmer. Je corrige le service.
+
+  Searched for 1 pattern, read 1 file (ctrl+o to expand)
+
+● Update(src\main\java\com\exemple\commandes\service\CommandeService.java)
+  ⎿  Added 1 line, removed 3 lines
+      124    /** Spécification §5.2. */
+      125    @Transactional(readOnly = true)
+      126    public CommandeReponse consulter(Long commandeId) {
+      127 -    return commandeRepository.findById(commandeId)            
+      128 -        .map(CommandeReponse::depuis)                         
+      129 -        .orElseThrow(() -> new CommandeIntrouvableException(co
+          -mmandeId));                                                   
+      127 +    return CommandeReponse.depuis(trouver(commandeId));       
+      128    }
+      129 
+      130    /**
+
+● Update(src\main\java\com\exemple\commandes\service\CommandeService.java)
+  ⎿  Added 1 line, removed 1 line
+      115          .toList();
+      116      // Tronquée à la microseconde, la précision de la colonne 
+           TIMESTAMP : la date renvoyée maintenant
+      117      // est ainsi identique à celle relue plus tard (sinon la b
+           ase l'arrondit).
+      118 -    LocalDateTime dateCreation = LocalDateTime.now(clock).trun
+          -catedTo(ChronoUnit.MICROS);                                   
+      118 +    LocalDateTime dateCreation = maintenantUtc().truncatedTo(C
+          +hronoUnit.MICROS);                                            
+      119      Commande commande = commandeRepository.save(new Commande(c
+           lient, requete.zoneLivraison(), dateCreation,
+      120          montantRemise.add(fraisPort), lignes));
+      121      return CommandeReponse.depuis(commande);
+
+● Update(src\main\java\com\exemple\commandes\service\CommandeService.java)
+  ⎿  Added 2 lines, removed 1 line
+      147        throw new ReservationExpireeException(commandeId);
+      148      }
+      149      commande.setStatut(StatutCommande.CONFIRMED);
+      150 -    return CommandeReponse.depuis(commandeRepository.save(comm
+          -ande));                                                       
+      150 +    // Écriture immédiate : un conflit @Version éclate ici, da
+          +ns la méthode, et non au commit.                              
+      151 +    return CommandeReponse.depuis(commandeRepository.saveAndFl
+          +ush(commande));                                               
+      152    }
+      153 
+      154    /**
+
+● Update(src\main\java\com\exemple\commandes\service\CommandeService.java)
+  ⎿  Added 2 lines, removed 1 line
+      166      }
+      167      libererStock(commande);
+      168      commande.setStatut(StatutCommande.CANCELLED);
+      169 -    return CommandeReponse.depuis(commandeRepository.save(comm
+          -ande));                                                       
+      169 +    // Écriture immédiate : un conflit @Version éclate ici et 
+          +annule toute l'opération, stock compris.                      
+      170 +    return CommandeReponse.depuis(commandeRepository.saveAndFl
+          +ush(commande));                                               
+      171    }
+      172 
+      173    private Commande trouver(Long commandeId) {
+
+● Update(src\main\java\com\exemple\commandes\service\CommandeService.java)
+  ⎿  Added 9 lines, removed 1 line
+      176 
+      177    /** Délai écoulé dès que maintenant >= date de création + dé
+           lai (la borne est comprise). */
+      178    private boolean delaiEcoule(Commande commande, Duration dela
+           i) {
+      179 -    return !LocalDateTime.now(clock).isBefore(commande.getDate
+          -Creation().plus(delai));                                      
+      179 +    return !maintenantUtc().isBefore(commande.getDateCreation(
+          +).plus(delai));                                               
+      180    }
+      181 
+      182 +  /**                                                         
+      183 +   * Heure actuelle en UTC, quel que soit le fuseau de la Cloc
+          +k injectée : les dates sont stockées en UTC et                
+      184 +   * renvoyées avec le suffixe Z. Sans cela, une Clock dans un
+          + autre fuseau donnerait des dates fausses.                    
+      185 +   */                                                         
+      186 +  private LocalDateTime maintenantUtc() {                     
+      187 +    return LocalDateTime.ofInstant(clock.instant(), ZoneOffset
+          +.UTC);                                                        
+      188 +  }                                                           
+      189 +                                                              
+      190    /** Par ordre croissant d'id de produit, comme la réservatio
+           n : verrous toujours pris dans le même ordre. */
+      191    private void libererStock(Commande commande) {
+      192      commande.getLignes().stream()
+
+● Update(src\main\java\com\exemple\commandes\service\CommandeService.java)
+  ⎿  Added 1 line
+       4  import java.time.Clock;
+       5  import java.time.Duration;
+       6  import java.time.LocalDateTime;
+       7 +import java.time.ZoneOffset;                                   
+       8  import java.time.temporal.ChronoUnit;
+       9  import java.util.Comparator;
+      10  import java.util.HashSet;
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● 67/67 verts. Le CLAUDE.md §5 dit encore « toujours LocalDateTime.now(clock) »
+  : je l'aligne sur le nouveau code.
+
+  Read 1 file (ctrl+o to expand)
+
+● Update(CLAUDE.md)
+  ⎿  Added 1 line, removed 1 line
+      29  ## 5. Conventions obligatoires
+      30  - Code en **français** (classes, méthodes, endpoints, JSON). Se
+          uls les suffixes Spring (`Controller`, `Service`, `Repository`)
+           et les exceptions du framework restent en anglais.
+      31  - Montants : `BigDecimal`, `setScale(2, RoundingMode.HALF_UP)`
+          après chaque remise.
+      32 -- Temps : toujours `LocalDateTime.now(clock)` avec la `Clock` i
+         -njectée, en UTC. `now()` sans horloge est interdit.            
+      32 +- Temps : toujours à partir de la `Clock` injectée, en UTC (`Lo
+         +calDateTime.ofInstant(clock.instant(), ZoneOffset.UTC)`, voir `
+         +CommandeService.maintenantUtc`). `now()` sans horloge est inter
+         +dit. En JSON, les dates portent le suffixe `Z`.                
+      33  - DTO en `record`, mapping manuel. Pas de Lombok, pas de MapStr
+          uct.
+      34  - Erreurs : un seul `GestionnaireErreurs` (`@RestControllerAdvi
+          ce`) qui renvoie un `ProblemDetail` (400 / 404 / 409, message c
+          lair, aucune stack trace).
+      35  - Calculateurs (`CalculateurRemises`, `CalculateurFraisPort`) e
+          n Java pur, sans Spring ni base de données.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● J'ai ajouté le Z, et j'ai traité les 3 constats de la revue ciblée. Les 67
+  tests passent. Rien n'est commité.
+
+  Le Z dans le JSON
+  - dateCreation sort maintenant avec son fuseau :
+    "2026-12-08T20:57:14.434183Z".
+  - Seul le DTO change. L'entité, la colonne SQL et les calculs de délais ne
+    bougent pas.
+  - Preuves :
+    - le test a échoué avant la modification (date sans Z) ;
+    - avec curl, le Z apparaît sur la création, la consultation et la liste ;
+    - la spécification §5 (exemple et règle « dates en UTC, suffixe Z ») et le
+      CLAUDE.md §5 sont à jour.
+
+  Revue ciblée sur le DTO, l'horloge et le service : 3 constats, tous corrigés
+  1. Le Z pouvait mentir. Le DTO déclarait toujours la date en UTC, mais la date
+     venait d'une horloge dont le fuseau n'était pas contrôlé. Avec une horloge
+     en heure de Paris, le JSON aurait affiché 18:00Z pour une commande créée à
+     17:00 UTC.
+     - Le service calcule maintenant l'heure en UTC lui-même (maintenantUtc()),
+       quel que soit le fuseau de l'horloge.
+     - Pour le prouver, le test du lot 2 utilise volontairement une horloge en
+       heure de Paris. Il a échoué avec 18:00Z avant la correction, et passe
+       maintenant avec 17:00Z.
+  2. Le conflit de version pouvait n'apparaître qu'à la toute fin. Pour une
+     confirmation réussie ou une annulation, il n'éclatait qu'au moment de la
+     validation finale de la transaction, après la sortie de la méthode.
+     - saveAndFlush le fait éclater tout de suite, dans la méthode.
+     - Un nouveau test le vérifie : une confirmation fondée sur une lecture
+       périmée échoue dans confirmer. La commande reste alors annulée et son
+       stock n'est rendu qu'une fois. Ce test a échoué avant la correction.
+  3. Doublon : consulter utilise maintenant le même trouver que confirmer et
+     annuler. Les trois renvoient donc la même erreur 404.
+
+  Où en est le lot 2
+  - Tests : 67 sur 67, dont 3 tests de concurrence sur la vraie base. Trois
+    erreurs introduites volontairement (noRollbackFor, >=, @Version) ont toutes
+    été détectées.
+  - Appels curl : faits pour la confirmation, l'annulation, les 409, le 404 et
+    le Z.
+  - Revues de code : deux (le lot complet, puis les corrections). Tous les
+    constats sont traités.
+  - Décisions que vous avez prises, inscrites dans la spécification : horloge en
+    UTC (§1) et suffixe Z (§5).
+
+  À noter pour le livrable 3
+  L'heure locale de Paris, d'abord prévue par la spécification §1, aurait faussé
+  les délais au changement d'heure. Le passage en UTC a ensuite fait apparaître
+  le Z manquant, puis ce Z qui pouvait être faux. C'est une chaîne de trois
+  corrections, venues de la revue de code et de votre arbitrage.
+
+  Voulez-vous que je commite le lot 2 et que je le fusionne dans main ?
+
+✻ Cooked for 4m 37s · done 22:00
+
+> oui                                                                           
+
+  Committed 71b20f3, merged lot2-confirmation-annulation (ctrl+o to expand)
+
+● Le lot 2 est dans main : je l'ai commité (commit 71b20f3, 15 fichiers) et
+  fusionné, puis j'ai supprimé la branche lot2-confirmation-annulation.
+
+  main a 1 commit d'avance sur origin/main. Je n'ai rien poussé : je le ferai si
+  vous me le demandez.
+
+  Pour la suite, je propose le lot 3 : le déclencheur d'expiration.
+  - PlanificateurExpiration s'exécute toutes les 10 s. Il cherche les commandes
+    en attente depuis au moins 15 min, avec une limite calculée en UTC.
+  - CommandeService.expirer(id) traite chaque commande dans sa propre
+    transaction. Il relit la commande et ne fait rien si elle n'est plus en
+    attente ou plus expirée. Sinon, il rend le stock et annule la commande.
+  - Une erreur sur une commande est écrite dans les logs, et le déclencheur
+    passe à la suivante.
+  - Tests de la spécification §8 : une commande expirée passe en CANCELLED avec
+    son stock rendu, et une commande confirmée n'est pas touchée. J'y ajouterai
+    l'appel direct au déclencheur, sans attendre les 10 s.
+
+  Je démarre le lot 3 ?
+✻ Baked for 12s · done 22:01
+
+> oui, pousse sur origin et démarre le lot 3                                    
+
+  Pushed to main, read 1 file (ctrl+o to expand)
+
+● Avant de coder, il y a une nouvelle contradiction dans la conception : votre
+  règle est de demander dans ce cas.
+
+● Answered Claude's questions:
+  ⎿  · Déclencheur : la spécification §6 et la séquence 07 font appeler 
+     CommandeRepository.findIdsExpirees directement par PlanificateurExpiration 
+     (avec son propre now(clock) − 15 min), alors que CLAUDE.md §4 et le schéma 
+     d'architecture disent « scheduler appelle service » (sens autorisé : … → 
+     service → repository). Depuis le lot 2, l'heure UTC est calculée dans le 
+     service (maintenantUtc) : le planificateur devrait la recopier. Comment 
+     faire ? → Tout passe par le service (Recommandé)
+
+● Le choix est fait : tout passe par le service. Avant les tests, je désactive
+  la planification via une propriété coupée dans les tests, pour éviter que le
+  @Scheduled n'expire des commandes en arrière-plan, et je vérifie deux API de
+  Spring 7. · summary
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● Tests d'abord.
+
+● Write(src\test\resources\config\application.properties)
+  ⎿  Wrote 5 lines to src\test\resources\config\application.properties
+      1 # Propriétés propres aux tests, ajoutées à src/main/resources/app
+        lication.properties (Spring Boot lit aussi classpath:/config/).
+      2 # Déclencheur coupé : un passage automatique toutes les 10 s expi
+        rerait des commandes en arrière-plan et rendrait
+      3 # les tests aléatoires. Les tests appellent PlanificateurExpirati
+        on.executer() directement (PlanificationActiveTest
+      4 # vérifie, lui, que la planification est bien enregistrée quand e
+        lle est active).
+      5 commandes.planificateur.actif=false
+
+● Write(src\test\java\com\exemple\commandes\scheduler\ExpirationCommandeTest.jav
+       a)
+  ⎿  Wrote 155 lines to src\test\java\com\exemple\commandes\scheduler\Expir
+     ationCommandeTest.java
+       1 package com.exemple.commandes.scheduler;
+       2 
+       3 import static org.assertj.core.api.Assertions.assertThat;
+       4 import static org.mockito.Mockito.doThrow;
+       5 import static org.springframework.test.web.servlet.request.MockM
+         vcRequestBuilders.post;
+       6 import static org.springframework.test.web.servlet.result.MockMv
+         cResultMatchers.status;
+       7 
+       8 import java.time.Duration;
+     … +147 lines (ctrl+o to expand)
+
+● Write(src\test\java\com\exemple\commandes\scheduler\PlanificationActiveTest.ja
+       va)
+  ⎿  Wrote 32 lines to src\test\java\com\exemple\commandes\scheduler\Planif
+     icationActiveTest.java
+       1 package com.exemple.commandes.scheduler;
+       2 
+       3 import static org.assertj.core.api.Assertions.assertThat;
+       4 
+       5 import java.time.Duration;
+       6 
+       7 import org.junit.jupiter.api.Test;
+       8 import org.springframework.beans.factory.annotation.Autowired;
+       9 import org.springframework.boot.test.context.SpringBootTest;
+      10 import org.springframework.scheduling.config.FixedDelayTask;
+     … +22 lines (ctrl+o to expand)
+
+  Ran 1 shell command · 1 failed (ctrl+o to expand)
+
+● Rouge (compilation). J'implémente : service, planificateur, configuration de
+  la planification.
+
+● Update(src\main\java\com\exemple\commandes\service\CommandeService.java)
+  ⎿  Added 29 lines
+      171      return CommandeReponse.depuis(commandeRepository.saveAndFl
+           ush(commande));
+      172    }
+      173 
+      174 +  /**                                                         
+      175 +   * Commandes encore en attente 15 minutes ou plus après leur
+          + création (spécification §6) : même borne                     
+      176 +   * que la confirmation (date_creation <= maintenant − 15 min
+          +). Lecture seule.                                             
+      177 +   */                                                         
+      178 +  @Transactional(readOnly = true)                             
+      179 +  public List<Long> idsCommandesExpirees() {                  
+      180 +    return commandeRepository.findIdsExpirees(StatutCommande.P
+          +ENDING, maintenantUtc().minus(DELAI_CONFIRMATION));           
+      181 +  }                                                           
+      182 +                                                              
+      183 +  /**                                                         
+      184 +   * Expire une commande (spécification §6), dans sa propre tr
+          +ansaction. Elle est relue : si entre-temps elle a été         
+      185 +   * confirmée ou annulée, ou si elle n'est plus expirée, rien
+          + n'est fait. Sinon, son stock est rendu et elle passe         
+      186 +   * en CANCELLED. Un conflit @Version (confirmation au même i
+          +nstant) annule tout, stock compris.                           
+      187 +   *                                                          
+      188 +   * @return true si la commande a été expirée                
+      189 +   */                                                         
+      190 +  @Transactional                                              
+      191 +  public boolean expirer(Long commandeId) {                   
+      192 +    Commande commande = commandeRepository.findById(commandeId
+          +).orElse(null);                                               
+      193 +    if (commande == null || commande.getStatut() != StatutComm
+          +ande.PENDING                                                  
+      194 +        || !delaiEcoule(commande, DELAI_CONFIRMATION)) {      
+      195 +      return false;                                           
+      196 +    }                                                         
+      197 +    libererStock(commande);                                   
+      198 +    commande.setStatut(StatutCommande.CANCELLED);             
+      199 +    commandeRepository.saveAndFlush(commande);                
+      200 +    return true;                                              
+      201 +  }                                                           
+      202 +                                                              
+      203    private Commande trouver(Long commandeId) {
+      204      return commandeRepository.findById(commandeId).orElseThrow
+           (() -> new CommandeIntrouvableException(commandeId));
+      205    }
+
+● Write(src\main\java\com\exemple\commandes\scheduler\PlanificateurExpiration.ja
+       va)
+  ⎿  Wrote 43 lines to src\main\java\com\exemple\commandes\scheduler\Planif
+     icateurExpiration.java
+       1 package com.exemple.commandes.scheduler;
+       2 
+       3 import org.slf4j.Logger;
+       4 import org.slf4j.LoggerFactory;
+       5 import org.springframework.scheduling.annotation.Scheduled;
+       6 import org.springframework.stereotype.Component;
+       7 
+       8 import com.exemple.commandes.service.CommandeService;
+       9 
+      10 /**
+     … +33 lines (ctrl+o to expand)
+
+● Write(src\main\java\com\exemple\commandes\config\PlanificationConfig.java)
+  ⎿  Wrote 15 lines to
+     src\main\java\com\exemple\commandes\config\PlanificationConfig.java
+       1 package com.exemple.commandes.config;
+       2 
+       3 import org.springframework.boot.autoconfigure.condition.Conditio
+         nalOnProperty;
+       4 import org.springframework.context.annotation.Configuration;
+       5 import org.springframework.scheduling.annotation.EnableSchedulin
+         g;
+       6 
+       7 /**
+       8  * Active la planification (@Scheduled, spécification §1 et §6).
+     … +8 lines (ctrl+o to expand)
+
+● Update(src\main\java\com\exemple\commandes\CommandesApiApplication.java)
+  ⎿  Added 1 line, removed 2 lines
+       2 
+       3  import org.springframework.boot.SpringApplication;
+       4  import org.springframework.boot.autoconfigure.SpringBootApplica
+          tion;
+       5 -import org.springframework.scheduling.annotation.EnableScheduli
+         -ng;                                                            
+       5 
+       6 +/** La planification est activée par config.PlanificationConfig
+         +. */                                                           
+       7  @SpringBootApplication
+       8 -@EnableScheduling                                              
+       8  public class CommandesApiApplication {
+       9 
+      10    public static void main(String[] args) {
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● 73/73 vérifications passent. Je vais ajouter deux tests, car deux points
+  restent non couverts : la relecture dans expirer et la coupure de la
+  planification dans les autres tests. · summary
+
+● Update(src\test\java\com\exemple\commandes\scheduler\ExpirationCommandeTest.ja
+        va)
+  ⎿  Added 15 lines
+      108      assertThat(stock()).isEqualTo(stockReserve);
+      109    }
+      110 
+      111 +  /** Commande trouvée par la recherche, puis confirmée avant 
+          +son expiration : expirer la relit et n'y touche pas. */       
+      112    @Test
+      113 +  void expirerRelitLaCommandeEtIgnoreUneCommandeConfirmeeEntre
+          +Temps() throws Exception {                                    
+      114 +    long id = creerCommande(2);                               
+      115 +    horloge.avancer(Duration.ofMinutes(14));                  
+      116 +    mvc.perform(post("/api/commandes/{id}/confirmer", id)).and
+          +Expect(status().isOk());                                      
+      117 +    int stockReserve = stock();                               
+      118 +    horloge.avancer(Duration.ofMinutes(5));                   
+      119 +                                                              
+      120 +    assertThat(commandeService.expirer(id)).isFalse();        
+      121 +                                                              
+      122 +    assertThat(statut(id)).isEqualTo("CONFIRMED");            
+      123 +    assertThat(stock()).isEqualTo(stockReserve);              
+      124 +  }                                                           
+      125 +                                                              
+      126 +  @Test                                                       
+      127    void neRendPasLeStockDeuxFoisSiLeDeclencheurRepasse() throws
+            Exception {
+      128      int stockInitial = stock();
+      129      long id = creerCommande(2);
+
+● Update(src\test\java\com\exemple\commandes\CommandesApiApplicationTests.java)
+  ⎿  Added 6 lines
+      26      assertThat(clock.getZone()).isEqualTo(ZoneOffset.UTC);
+      27    }
+      28 
+      29 +  /** Les tests coupent le déclencheur (config/application.prop
+         +erties de test) : aucun passage en arrière-plan. */            
+      30    @Test
+      31 +  void neDemarrePasLeDeclencheurPendantLesTests() {            
+      32 +    assertThat(contexte.getBeanProvider(ScheduledTaskHolder.cla
+         +ss).getIfAvailable()).isNull();                                
+      33 +  }                                                            
+      34 +                                                               
+      35 +  @Test                                                        
+      36    void chargeUnClientDeChaqueStatut() {
+      37      assertThat(jdbc.queryForList("SELECT statut_client FROM cli
+          ent ORDER BY id_client", String.class))
+      38          .containsExactly("STANDARD", "PREMIUM", "VIP");
+
+● Update(src\test\java\com\exemple\commandes\CommandesApiApplicationTests.java)
+  ⎿  Added 3 lines
+      20    @Autowired
+      21    private JdbcTemplate jdbc;
+      22 
+      23 +  @Autowired                                                   
+      24 +  private ApplicationContext contexte;                         
+      25 +                                                               
+      26    /** UTC : pas de changement d'heure, donc les délais de 15 mi
+          n et de 24 h restent exacts toute l'année. */
+      27    @Test
+      28    void fournitUneClockEnUtc() {
+
+● Update(src\test\java\com\exemple\commandes\CommandesApiApplicationTests.java)
+  ⎿  Added 2 lines
+       8  import org.junit.jupiter.api.Test;
+       9  import org.springframework.beans.factory.annotation.Autowired;
+      10  import org.springframework.boot.test.context.SpringBootTest;
+      11 +import org.springframework.context.ApplicationContext;         
+      12 +import org.springframework.scheduling.config.ScheduledTaskHolde
+         +r;                                                             
+      13  import org.springframework.jdbc.core.JdbcTemplate;
+      14 
+      15  /** Squelette : le contexte démarre, la Clock est fournie, sche
+          ma.sql et data.sql sont chargés (spécification §1 et §3). */
+
+  Ran 3 shell commands · 1 failed (ctrl+o to expand)
+  ⎿  Plan file referenced (~\.claude\plans\oui-applique-dans-les-glimmering-wand
+     -of-c23167fd-8be9-405f-9371-0d264a9e78a3.md)
+  ⎿  Skills restored (update-config, init)
+  ⎿  Skills Claude may reload (update-config)
+● Update(docs\Specification d'implementation.md)
+  ⎿  Added 6 lines, removed 5 lines
+      148  ```
+      149 
+      150  ## 6. Déclencheur temporel
+      151 -`PlanificateurExpiration` (classe séparée du service), `@Sched
+          -uled(fixedDelay = 10000)` :                                   
+      152 -1. `limite = now(clock) − 15 min`                             
+      153 -2. `CommandeRepository.findIdsExpirees(PENDING, limite)` : `WH
+          -ERE statut = 'PENDING' AND date_creation <= :limite`          
+      154 -3. Pour chaque id : `try { orderService.expirer(id) } catch (E
+          -xception e) { log.warn(...) }`. On continue toujours.         
+      151 +`PlanificateurExpiration` (classe séparée du service), `@Sched
+          +uled(fixedDelay = 10000)`. Il ne connaît que `CommandeService`
+          + (décision du 2026-12-08 : « scheduler appelle service », CLAU
+          +DE.md §4 ; la définition de « expirée » et l'heure UTC restent
+          + dans le service, comme pour la confirmation) :               
+      152 +1. `CommandeService.idsCommandesExpirees()` : `limite = mainte
+          +nant UTC − 15 min`, puis `CommandeRepository.findIdsExpirees(P
+          +ENDING, limite)` : `WHERE statut = 'PENDING' AND date_creation
+          + <= :limite` (borne comprise, comme la confirmation).         
+      153 +2. Pour chaque id : `try { commandeService.expirer(id) } catch
+          + (Exception e) { log.warn(...) }`. On continue toujours.      
+      154 
+      156 -`CommandeService.expirer(id)` est `@Transactional` (une transa
+          -ction par commande) : relire la commande. Si elle n'est plus P
+          -ENDING ou plus expirée, on ne fait rien. Sinon, `libererStock`
+          - pour chaque ligne, statut CANCELLED, `save` (contrôle `@Versi
+          -on`).                                                         
+      155 +`CommandeService.expirer(id)` est `@Transactional` (une transa
+          +ction par commande) : relire la commande. Si elle n'est plus P
+          +ENDING ou plus expirée, on ne fait rien. Sinon, `libererStock`
+          + pour chaque ligne, statut CANCELLED, `saveAndFlush` (contrôle
+          + `@Version` : un conflit annule tout, stock compris).         
+      156 
+      157 +La planification est active par défaut ; les tests la coupent 
+          +(`commandes.planificateur.actif=false`, `src/test/resources/co
+          +nfig/application.properties`) et appellent `PlanificateurExpir
+          +ation.executer()` directement. Le diagramme PNG 07 montre enco
+          +re l'appel direct au repository.                              
+      158 +                                                              
+      159  ## 7. Erreurs : GestionnaireErreurs → ProblemDetail
+      160 
+      161  | Exception | HTTP |
+
+  Ran 2 shell commands (ctrl+o to expand)
+
+● Vérification réelle en cours : l'application tourne avec le déclencheur actif,
+  j'attends 15 min que la commande 1 expire. Revue de code lancée en parallèle.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● Skill(code-review)
+  ⎿  Running in the background
+
+● J'attends deux résultats avant de vous faire le compte rendu du lot 3 : la
+  revue de code et l'essai réel. Pour cet essai, l'application tourne avec le
+  déclencheur actif. J'ai créé une commande en attente et une commande
+  confirmée, et je vérifierai dans environ 15 min que seule la première est
+  expirée.
+
+✻ Brewed for 4m 0s · done 22:07
+
+● Agent "/code-review medium" finished · 1m 6s
+
+  Searched for 1 pattern, ran 1 shell command (ctrl+o to expand)
+
+● Update(src\test\java\com\exemple\commandes\api\ConfirmationAnnulationCommandeT
+        est.java)
+  ⎿  Added 18 lines
+      260     * séparée qui valide (version 1), puis exécute {@code perim
+           ee} dans la première transaction, sur la lecture
+      261     * périmée gardée en cache par JPA.
+      262     */
+      263 +  /**                                                         
+      264 +   * Expiration (déclencheur, spécification §6) fondée sur une
+          + lecture périmée : le client a annulé entre-temps             
+      265 +   * et le stock est déjà rendu. Le conflit @Version doit écla
+          +ter dans expirer et annuler tout, stock compris.              
+      266 +   */                                                         
+      267 +  @Test                                                       
+      268 +  void expirerSurUneLecturePerimeeEchoueSansRendreLeStockDeuxF
+          +ois() throws Exception {                                      
+      269 +    int stockInitial = stock();                               
+      270 +    long id = creerCommande();                                
+      271 +    horloge.avancer(Duration.ofMinutes(15));                  
+      272 +                                                              
+      273 +    assertThatThrownBy(() -> transactionPerimee(id, () -> comm
+          +andeService.annuler(id), () -> commandeService.expirer(id)))  
+      274 +        .isInstanceOf(ObjectOptimisticLockingFailureException.
+          +class)                                                        
+      275 +        .hasStackTraceContaining("CommandeService.expirer");  
+      276 +                                                              
+      277 +    assertThat(statutEnBase(id)).isEqualTo("CANCELLED");      
+      278 +    assertThat(stock()).isEqualTo(stockInitial);              
+      279 +  }                                                           
+      280 +                                                              
+      281    private void transactionPerimee(long id, Runnable concurrent
+           e, Runnable perimee) {
+      282      TransactionTemplate premiere = new TransactionTemplate(tra
+           nsactions);
+      283      TransactionTemplate seconde = new TransactionTemplate(tran
+           sactions);
+
+● Update(src\test\java\com\exemple\commandes\scheduler\ExpirationCommandeTest.ja
+        va)
+  ⎿  Added 14 lines
+      123      assertThat(stock()).isEqualTo(stockReserve);
+      124    }
+      125 
+      126 +  /** Appel direct : une commande pas encore expirée ou inconn
+          +ue est ignorée sans erreur. */                                
+      127    @Test
+      128 +  void expirerIgnoreUneCommandeNonExpireeOuInconnue() throws E
+          +xception {                                                    
+      129 +    long id = creerCommande(2);                               
+      130 +    int stockReserve = stock();                               
+      131 +    horloge.avancer(Duration.ofMinutes(14).plusSeconds(59));  
+      132 +                                                              
+      133 +    assertThat(commandeService.expirer(id)).isFalse();        
+      134 +    assertThat(commandeService.expirer(999_999L)).isFalse();  
+      135 +                                                              
+      136 +    assertThat(statut(id)).isEqualTo("PENDING");              
+      137 +    assertThat(stock()).isEqualTo(stockReserve);              
+      138 +  }                                                           
+      139 +                                                              
+      140 +  @Test                                                       
+      141    void neRendPasLeStockDeuxFoisSiLeDeclencheurRepasse() throws
+            Exception {
+      142      int stockInitial = stock();
+      143      long id = creerCommande(2);
+
+● Update(src\test\java\com\exemple\commandes\scheduler\PlanificationActiveTest.j
+        ava)
+  ⎿  Added 1 line
+      15   * (spécification §6). Vérifié sur la liste des tâches de Sprin
+          g, sans attendre les 10 s.
+      16   */
+      17  @SpringBootTest(properties = "commandes.planificateur.actif=tru
+          e")
+      18 +@DirtiesContext // ferme ce contexte après le test : aucun décl
+         +encheur ne reste actif pendant les autres classes de test      
+      19  class PlanificationActiveTest {
+      20 
+      21    @Autowired
+
+● Update(src\test\java\com\exemple\commandes\scheduler\PlanificationActiveTest.j
+        ava)
+  ⎿  Added 1 line
+       8  import org.springframework.beans.factory.annotation.Autowired;
+       9  import org.springframework.boot.test.context.SpringBootTest;
+      10  import org.springframework.scheduling.config.FixedDelayTask;
+      11 +import org.springframework.test.annotation.DirtiesContext;     
+      12  import org.springframework.scheduling.config.ScheduledTaskHolde
+          r;
+      13 
+      14  /**
+
+● Update(src\main\java\com\exemple\commandes\scheduler\PlanificateurExpiration.j
+        ava)
+  ⎿  Added 7 lines, removed 1 line
+      32          if (commandeService.expirer(commandeId)) {
+      33            expirees++;
+      34          }
+      35 +      } catch (OptimisticLockingFailureException e) {          
+      36 +        // Confirmée ou annulée au même instant par le client :
+         + cas normal, sa décision l'emporte.                            
+      37 +        LOG.info("Commande {} modifiée pendant son expiration :
+         + laissée telle quelle", commandeId);                           
+      38        } catch (Exception e) {
+      36 -        LOG.warn("Expiration de la commande {} impossible, nouv
+         -el essai au prochain passage", commandeId, e);                 
+      39 +        // Une ligne par passage (sinon une commande en échec r
+         +épéterait une stack trace toutes les 10 s) ;                   
+      40 +        // la trace complète reste disponible en DEBUG.        
+      41 +        LOG.warn("Expiration de la commande {} impossible : {}"
+         +, commandeId, e.toString());                                   
+      42 +        LOG.debug("Détail de l'échec d'expiration de la command
+         +e {}", commandeId, e);                                         
+      43        }
+      44      }
+      45      if (expirees > 0) {
+
+● Update(src\main\java\com\exemple\commandes\scheduler\PlanificateurExpiration.j
+        ava)
+  ⎿  Added 1 line
+      2 
+      3  import org.slf4j.Logger;
+      4  import org.slf4j.LoggerFactory;
+      5 +import org.springframework.dao.OptimisticLockingFailureException
+        +;                                                               
+      6  import org.springframework.scheduling.annotation.Scheduled;
+      7  import org.springframework.stereotype.Component;
+      8 
+
+● Update(docs\Specification d'implementation.md)
+  ⎿  Added 1 line, removed 1 line
+       8  - Java 21, Spring Boot 4.2.0, Maven wrapper (`./mvnw`).
+       9  - Starters : web, data-jpa, validation, test. Dépendance `com.h
+          2database:h2` (runtime).
+      10  - H2 en mémoire. `spring.jpa.hibernate.ddl-auto=none`. Le schém
+          a vient de `schema.sql`, les données de départ de `data.sql`.
+      11 -- `@EnableScheduling`. Un bean `java.time.Clock` en **UTC** (`C
+         -lock.systemUTC()`), remplacé par une horloge fixe ou mutable en
+         - test. Les dates (`date_creation`, `dateCreation` en JSON) sont
+         - donc en UTC : en heure locale, le changement d'heure fausserai
+         -t les délais de 15 min et de 24 h (décision du 2026-12-08).    
+      11 +- `@EnableScheduling`, porté par `config.PlanificationConfig` :
+         + actif par défaut, coupé en test par `commandes.planificateur.a
+         +ctif=false` (voir §6). Un bean `java.time.Clock` en **UTC** (`C
+         +lock.systemUTC()`), remplacé par une horloge fixe ou mutable en
+         + test. Les dates (`date_creation`, `dateCreation` en JSON) sont
+         + donc en UTC : en heure locale, le changement d'heure fausserai
+         +t les délais de 15 min et de 24 h (décision du 2026-12-08).    
+      12  - **Interdit** : `LocalDateTime.now()` ou `Instant.now()` sans
+          passer par la `Clock` injectée.
+      13 
+      14  ## 2. Packages
+
+● J'ai corrigé les constats de la revue. J'attends la fin de l'essai réel
+  (environ 13 min) pour lancer les tests sans perturber l'application en cours.
+
+✻ Cogitated for 6m 35s · done 22:08
+
+> arrete l'essai reel et lance les test puis refait un essai reel mais avec 5   
+  min l'expiration                                                              
+
+● Stop Task
+  ⎿  Start-Sleep -Seconds 930;
+     $s="$env:TEMP\claude\s\510378149179\scratchpad"; "UTC=" +
+     (Get-Date).ToUniversalTime().ToString("HH:mm:ss")
+     ">>> commande 1 (attendue C… · stopped
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● 77 tests verts. Pour l'essai à 5 min, je réduis le délai temporairement (non
+  commité, remis à 15 min juste après : la règle des 15 min reste verrouillée).
+
+● Update(src\main\java\com\exemple\commandes\service\CommandeService.java)
+  ⎿  Added 1 line, removed 1 line
+      43  public class CommandeService {
+      44 
+      45    /** Durée de la réservation, la même pour tous les clients (d
+          écision verrouillée, CLAUDE.md §6). */
+      46 -  private static final Duration DELAI_CONFIRMATION = Duration.o
+         -fMinutes(15);                                                  
+      46 +  private static final Duration DELAI_CONFIRMATION = Duration.o
+         +fMinutes(5) /* ESSAI REEL TEMPORAIRE : remettre 15 */;         
+      47    private static final Duration DELAI_ANNULATION = Duration.ofH
+          ours(24);
+      48 
+      49    private final ClientRepository clientRepository;
+
+  Ran 2 shell commands (ctrl+o to expand)
+● L'essai réel est lancé avec un délai de 5 min. L'application tourne et j'ai
+  créé deux commandes : la commande 1, en attente, réserve tout le stock du
+  produit 5 ; la commande 2 est confirmée.
+
+  Je vérifierai vers 21:16 UTC que la commande 1 est passée en CANCELLED avec
+  son stock rendu, et que la commande 2 est restée confirmée. Je remettrai
+  ensuite le délai à 15 min. Ce changement à 5 min est temporaire et ne sera pas
+  commité.
+
+∷ Ran 1 stop hook (ctrl+o to expand)
+  ⎿  Stop hook reported a problem
+     [node "$CLAUDE_PROJECT_DIR/.claude/hooks/tests-avant-livraison.mjs"]: Tests en échec : corriger avant de rendre le livrable (fichiers modifiés : src/main/java/com/exemple/commandes/CommandesApiApplication.java, src/main/java/com/exemple/commandes/config/PlanificationConfig.java, src/main/java/com/exemple/commandes/scheduler/PlanificateurExpiration.java, src/main/java/com/exemple/commandes/service/CommandeService.java, src/test/java/com/exemple/commandes/CommandesApiApplicationTests.java, src/test/java/com/exemple/commandes/api/ConfirmationAnnulationCommandeTest.java, src/test/java/com/exemple/commandes/scheduler/ExpirationCommandeTest.java, src/test/java/com/exemple/commandes/scheduler/PlanificationActiveTest.java, src/test/resources/config/application.properties).
+      \\/  ___)| |_)| | | | | || (_| |  ) ) ) )
+       '  |____| .__|_| |_|_| |_\__, | / / / /
+      =========|_|==============|___/=/_/_/_/
+
+      :: Spring Boot ::                (v4.2.0)
+
+     2026-12-08T22:11:46.077+01:00  INFO 24672 --- [commandes-api] [           main] c.e.c.scheduler.PlanificationActiveTest  : Starting PlanificationActiveTest using Java 21.0.13 with PID 24672 (started by TAHA in C:\Users\TAHA\Documents\Claude Code\Test technique\commandes-api)
+     2026-12-08T22:11:46.079+01:00  INFO 24672 --- [commandes-api] [           main] c.e.c.scheduler.PlanificationActiveTest  : No active profile set, falling back to 1 default profile: "default"
+     2026-12-08T22:11:46.191+01:00  INFO 24672 --- [commandes-api] [           main] .s.d.r.c.RepositoryConfigurationDelegate : Bootstrapping Spring Data JPA repositories in DEFAULT mode.
+     2026-12-08T22:11:46.204+01:00  INFO 24672 --- [commandes-api] [           main] .s.d.r.c.RepositoryConfigurationDelegate : Finished Spring Data repository scanning in 10 ms. Found 3 JPA repository interfaces.
+     2026-12-08T22:11:46.253+01:00  INFO 24672 --- [commandes-api] [           main] com.zaxxer.hikari.HikariDataSource       : HikariPool-5 - Starting...
+     2026-12-08T22:11:46.256+01:00  INFO 24672 --- [commandes-api] [           main] com.zaxxer.hikari.pool.HikariPool        : HikariPool-5 - Added connection conn55: url=jdbc:h2:mem:f4bb508e-2897-470f-81e9-ee9ad2d004cc user=SA
+     2026-12-08T22:11:46.256+01:00  INFO 24672 --- [commandes-api] [           main] com.zaxxer.hikari.HikariDataSource       : HikariPool-5 - Start completed.
+     2026-12-08T22:11:46.276+01:00  INFO 24672 --- [commandes-api] [           main] org.hibernate.orm.jpa                    : HHH008540: Processing PersistenceUnitInfo [name: default]
+     2026-12-08T22:11:46.303+01:00  INFO 24672 --- [commandes-api] [           main] o.s.o.j.p.SpringPersistenceUnitInfo      : No LoadTimeWeaver setup: ignoring JPA class transformer
+     2026-12-08T22:11:46.305+01:00  INFO 24672 --- [commandes-api] [           main] org.hibernate.orm.connections.pooling    : HHH10001005: Database info:
+             Database JDBC URL [jdbc:h2:mem:f4bb508e-2897-470f-81e9-ee9ad2d004cc]
+             Database driver: H2 JDBC Driver
+             Database dialect: H2Dialect
+             Database version: 2.5.252
+             Default catalog/schema: F4BB508E-2897-470F-81E9-EE9AD2D004CC/PUBLIC
+             Autocommit mode: undefined/unknown
+             Isolation level: READ_COMMITTED [default READ_COMMITTED]
+             JDBC fetch size: 100
+             Pool: DataSourceConnectionProvider
+             Minimum pool size: undefined/unknown
+             Maximum pool size: undefined/unknown
+     2026-12-08T22:11:46.370+01:00  INFO 24672 --- [commandes-api] [           main] org.hibernate.orm.core                   : HHH000489: No JTA platform available (set 'hibernate.transaction.jta.platform' to enable JTA platform integration)
+     2026-12-08T22:11:46.372+01:00  INFO 24672 --- [commandes-api] [           main] j.LocalContainerEntityManagerFactoryBean : Initialized JPA EntityManagerFactory for persistence unit 'default'
+     2026-12-08T22:11:46.548+01:00  INFO 24672 --- [commandes-api] [           main] c.e.c.scheduler.PlanificationActiveTest  : Started PlanificationActiveTest in 0.488 seconds (process running for 11.429)
+     2026-12-08T22:11:46.567+01:00  INFO 24672 --- [commandes-api] [           main] j.LocalContainerEntityManagerFactoryBean : Closing JPA EntityManagerFactory for persistence unit 'default'
+     2026-12-08T22:11:46.570+01:00  INFO 24672 --- [commandes-api] [           main] com.zaxxer.hikari.HikariDataSource       : HikariPool-5 - Shutdown initiated...
+     2026-12-08T22:11:46.581+01:00  INFO 24672 --- [commandes-api] [           main] com.zaxxer.hikari.HikariDataSource       : HikariPool-5 - Shutdown completed.
+     [ERROR] Failures: 
+     [ERROR]   ConfirmationAnnulationCommandeTest.confirmeDansLes15MinutesSansToucherAuStock:93 Status expected:<200> but was:<409>
+     [ERROR]   ExpirationCommandeTest.expirerIgnoreUneCommandeNonExpireeOuInconnue:133 
+     Expecting value to be false but was true
+     [ERROR]   ExpirationCommandeTest.expirerRelitLaCommandeEtIgnoreUneCommandeConfirmeeEntreTemps:116 Status expected:<200> but was:<409>
+     [ERROR]   ExpirationCommandeTest.neTouchePasUneCommandeEnAttenteDepuisMoinsDe15Minutes:94 
+     expected: "PENDING"
+      but was: "CANCELLED"
+     [ERROR] Tests run: 77, Failures: 4, Errors: 0, Skipped: 0
+     [ERROR] Failed to execute goal org.apache.maven.plugins:maven-surefire-plugin:3.6.1:test (default-test) on project commandes-api: There are test failures.
+     [ERROR] 
+     [ERROR] See C:\Users\TAHA\Documents\Claude Code\Test technique\commandes-api\target\surefire-reports for the individual test results.
+     [ERROR] See dump files (if any exist) [date].dump, [date]-jvmRun[N].dump and [date].dumpstream.
+     [ERROR] -> [Help 1]
+     [ERROR] 
+     [ERROR] To see the full stack trace of the errors, re-run Maven with the -e switch.
+     [ERROR] Re-run Maven using the -X switch to enable full debug logging.
+     [ERROR] 
+     [ERROR] For more information about the errors and possible solutions, please read the following articles:
+     [ERROR] [Help 1] http://cwiki.apache.org/confluence/display/MAVEN/MojoFailureException
+     Mockito is currently self-attaching to enable the inline-mock-maker. This will no longer work in future releases of the JDK. Please add Mockito as an agent to your build as described in Mockito's documentation: https://javadoc.io/doc/org.mockito/mockito-core/latest/org.mockito/org/mockito/Mockito.html#0.3
+     OpenJDK 64-Bit Server VM warning: Sharing is only supported for boot loader classes because bootstrap classpath has been appended
+     WARNING: A Java agent has been loaded dynamically (C:\Users\TAHA\.m2\repository\net\bytebuddy\byte-buddy-agent\1.18.17\byte-buddy-agent-1.18.17.jar)
+     WARNING: If a serviceability tool is in use, please run with -XX:+EnableDynamicAgentLoading to hide this warning
+     WARNING: If a serviceability tool is not in use, please run with -Djdk.instrument.traceUsage for more information
+     WARNING: Dynamic loading of agents will be disallowed by default in a future release
+
+● Ces 4 échecs viennent du délai de 5 min mis temporairement pour l'essai réel.
+  Les tests le détectent bien, ce qui est le comportement attendu. L'application
+  en cours a déjà chargé ses classes, donc je remets 15 min tout de suite sans
+  perturber l'essai.
+
+● Update(src\main\java\com\exemple\commandes\service\CommandeService.java)
+  ⎿  Added 1 line, removed 1 line
+      43  public class CommandeService {
+      44 
+      45    /** Durée de la réservation, la même pour tous les clients (d
+          écision verrouillée, CLAUDE.md §6). */
+      46 -  private static final Duration DELAI_CONFIRMATION = Duration.o
+         -fMinutes(5) /* ESSAI REEL TEMPORAIRE : remettre 15 */;         
+      46 +  private static final Duration DELAI_CONFIRMATION = Duration.o
+         +fMinutes(15);                                                  
+      47    private static final Duration DELAI_ANNULATION = Duration.ofH
+          ours(24);
+      48 
+      49    private final ClientRepository clientRepository;
+
+● J'ai remis le délai à 15 min dans le code. L'application de l'essai tourne
+  toujours avec la version à 5 min, déjà chargée en mémoire. Je relancerai les
+  tests quand l'essai sera terminé, dans environ 4 min.
+
+✻ Sautéed for 1m 17s · done 22:11
+
+> l'essai est termine                                                           
+
+  Read 1 file, ran 1 shell command (ctrl+o to expand)
+
+● L'essai réel est concluant. Je relance maintenant toute la suite de tests,
+  avec le délai remis à 15 min.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● Background command "Wait 5m20s, check live expiry, stop the app" completed
+  (exit code 0)
+
+  Searched for 1 pattern, ran 1 shell command (ctrl+o to expand)
+
+● Le lot 3, le déclencheur d'expiration, est prêt sur la branche
+  lot3-declencheur-expiration. Les 77 tests passent et l'essai réel a
+  fonctionné. Rien n'est commité.
+
+  Ce que fait le lot
+  - PlanificateurExpiration passe toutes les 10 s. Il demande au service les
+    commandes en attente depuis 15 min ou plus, puis les expire une par une,
+    chacune dans sa propre transaction. Une erreur sur une commande n'empêche
+    pas de traiter les suivantes.
+  - CommandeService.expirer(id) relit d'abord la commande. Si elle a été
+    confirmée ou annulée entre-temps, ou si elle n'a plus 15 min d'attente, il
+    ne fait rien. Sinon, il rend le stock et passe la commande en CANCELLED.
+  - Le déclencheur ne passe que par le service : c'est votre décision,
+    maintenant inscrite dans la spécification §6. L'heure UTC et la règle
+    d'expiration restent donc au même endroit que pour la confirmation.
+  - Le déclencheur est coupé pendant les tests, qui l'appellent directement. Un
+    passage automatique en arrière-plan rendrait les tests imprévisibles.
+
+  Preuves
+  - Tests : 77 sur 77, dont 11 nouveaux. Ils ont d'abord échoué, faute de code.
+    Ils couvrent :
+    - une commande expirée à 15 min pile, avec son stock rendu ;
+    - une commande à 14 min 59 s, et une commande confirmée, qui ne sont pas
+      touchées ;
+    - aucun stock rendu deux fois si le déclencheur repasse ;
+    - une erreur sur une commande qui n'empêche pas d'expirer les autres ;
+    - une commande confirmée entre la recherche et l'expiration, ignorée ;
+    - un conflit de version pendant l'expiration, qui annule tout, stock compris
+      ;
+    - l'enregistrement du déclencheur toutes les 10 s, et son absence pendant
+      les tests.
+  - Le délai à 5 min a aussi servi de test : avec cette valeur, 4 tests ont
+    échoué. Ils détectent donc bien un délai incorrect.
+  - Essai réel, application lancée avec le déclencheur actif et le délai réduit
+    à 5 min, comme vous l'aviez demandé :
+    - commande 1, qui réservait tout le stock du produit 5 : passée en CANCELLED
+      5 min 8 s après sa création ;
+    - commande 2, confirmée : restée CONFIRMED ;
+    - une nouvelle commande de 2 unités du produit 5, refusée avant
+      l'expiration, est acceptée après : le stock a bien été rendu ;
+    - le log du déclencheur indique « 1 commande(s) expirée(s), stock rendu ».
+
+    Le délai est remis à 15 min, et j'ai vérifié qu'il ne reste aucune trace de
+    l'essai dans le code. Le premier essai à 15 min a été arrêté à votre
+    demande, avant le résultat.
+
+  Revue de code : 6 constats
+  1. Corrigé : un conflit de version pendant l'expiration est un cas normal,
+     puisque le client a gagné. Il est maintenant écrit dans les logs en INFO,
+     sans promettre un nouvel essai qui n'aurait pas lieu.
+  2. Corrigé : une commande qui échoue à chaque passage aurait écrit une trace
+     d'erreur complète toutes les 10 s. Elle n'écrit plus qu'une ligne en WARN,
+     et la trace complète passe en DEBUG.
+  3. Corrigé : la spécification §1 mentionnait encore @EnableScheduling sur la
+     classe principale. Elle renvoie maintenant à PlanificationConfig.
+  4. Corrigé : il manquait des tests, ajoutés (conflit de version pendant
+     l'expiration, commande non expirée, id inconnu).
+  5. Corrigé : le test qui active le déclencheur laissait celui-ci tourner
+     pendant les tests suivants. @DirtiesContext ferme maintenant ce contexte.
+  6. Non corrigé : le diagramme PNG 07 montre encore le déclencheur qui appelle
+     directement le repository. C'est une image, que je ne peux pas régénérer
+     proprement. La spécification §6 le signale, et je le noterai dans le README
+     comme écart connu.
+
+  À noter pour le livrable 3
+  - Une contradiction de la conception, tranchée par vous : la spécification §6
+    et la séquence 07 faisaient appeler le repository par le déclencheur, alors
+    que la règle d'architecture veut qu'il passe par le service.
+  - Mon erreur dans la vérification : le hook de tests s'est déclenché pendant
+    l'essai à 5 min et a bloqué, à juste titre, une réponse alors que le délai
+    modifié était encore dans le code. J'aurais dû anticiper cette interaction.
+
+  Limite
+  Les corrections faites après la revue n'ont pas eu de seconde revue. Elles
+  sont petites et couvertes par des tests.
+
+  Voulez-vous que je commite le lot 3 et que je le fusionne dans main ?
+
+✻ Sautéed for 46s · done 22:17
+
+> oui, commit et fusionne dans main                                             
+
+  Committed f86b49a, merged lot3-declencheur-expiration (ctrl+o to expand)
+
+● Le lot 3 est dans main : je l'ai commité (commit f86b49a, 10 fichiers) et
+  fusionné, puis j'ai supprimé la branche lot3-declencheur-expiration. main a 1
+  commit d'avance sur origin/main, et je n'ai rien poussé.
+
+  Le code de la spécification est maintenant complet : création, consultation,
+  historique, confirmation, annulation et expiration automatique.
+
+  Il reste le lot 4, les livrables :
+  - README.md court :
+    - comment lancer l'application ;
+    - les choix techniques : architecture, H2 et son passage vers PostgreSQL ;
+    - les écarts documentés : DTO dans service/dto, horloge en UTC avec le
+      suffixe Z, codes 4xx de Spring, déclencheur qui passe par le service,
+      diagrammes PNG 03, 04 et 07 pas à jour ;
+    - les points où l'IA a été corrigée, en partant de la liste du dossier
+      (partie 3) et en ajoutant toutes les corrections notées pendant le
+      développement.
+  - L'export de la conversation : c'est vous qui le faites depuis Claude Code.
+    Je peux en revanche préparer dans le README la liste des corrections, qui
+    sert de guide de lecture.
+
+  Voulez-vous que je pousse sur origin et que je démarre le lot 4 ?
+
+✻ Crunched for 12s · done 22:19
+
+> oui, pousse sur origin et démarre le lot 4                                    
+
+  Pushed to main, ran 4 shell commands (ctrl+o to expand)
+
+● Write(README.md)
+  ⎿  Added 112 lines, removed 3 lines
+        1  # commandes-api
+        2 
+        3 -API REST de gestion de commandes pour une boutique en ligne (t
+          -est technique Java backend).                                  
+        3 +API REST de gestion de commandes pour une boutique en ligne (t
+          +est technique Java backend) : création avec réservation du sto
+          +ck pendant 15 minutes, confirmation, annulation sous 24 h, exp
+          +iration automatique des réservations, remises et frais de port
+          +.                                                             
+        4 
+        5 -_En cours de développement. Ce README sera complété à la fin :
+          - lancement, choix techniques et points corrigés par rapport à 
+          -l'IA._                                                        
+        5 +Documents d'analyse et de conception : [`docs/`](docs/). La [s
+          +pécification d'implémentation](docs/Specification%20d'implemen
+          +tation.md) est la référence du code ; le [dossier d'analyse et
+          + de conception](docs/Dossier%20analyse%20et%20conception.md) e
+          +n donne les raisons.                                          
+        6 
+        7 -Documents d'analyse et de conception : [`docs/`](docs/).      
+        7 +## Lancement                                                  
+        8 +                                                              
+        9 +Prérequis : **Java 21**. Maven n'est pas nécessaire (wrapper f
+          +ourni).                                                       
+       10 +                                                              
+       11 +```bash                                                       
+       12 +./mvnw spring-boot:run      # API sur http://localhost:8080 (W
+          +indows : .\mvnw.cmd spring-boot:run)                          
+       13 +./mvnw test                 # 77 tests (JUnit, MockMvc, H2)   
+       14 +./mvnw test -Dtest=CalculateurRemisesTest   # un seul test    
+       15 +```                                                           
+       16 +                                                              
+       17 +La base H2 en mémoire est créée au démarrage (`schema.sql`) et
+          + remplie (`data.sql`) ; elle est vide à chaque lancement.     
+       18 +                                                              
+       19 +| Clients | | Produits | prix | poids | stock |               
+       20 +|---|---|---|---|---|---|                                     
+       21 +| 1 | STANDARD | 1 | 25,00 € | 0,500 kg | 100 |               
+       22 +| 2 | PREMIUM | 2 | 49,90 € | 1,200 kg | 50 |                 
+       23 +| 3 | VIP | 3 | 120,00 € | 3,000 kg | 20 |                    
+       24 +| | | 4 | 8,50 € | 0,150 kg | 200 |                           
+       25 +| | | 5 | 300,00 € | 12,500 kg | 2 |                          
+       26 +                                                              
+       27 +### Endpoints                                                 
+       28 +                                                              
+       29 +| Méthode et chemin | Rôle | Succès | Erreurs |               
+       30 +|---|---|---|---|                                             
+       31 +| `POST /api/commandes` | créer, réserver le stock | 201 + `Lo
+          +cation` | 400, 404 (client, produit), 409 (stock) |           
+       32 +| `GET /api/commandes/{id}` | consulter | 200 | 404 |         
+       33 +| `GET /api/clients/{clientId}/commandes` | historique d'un cl
+          +ient, plus récentes d'abord | 200 | 404 |                     
+       34 +| `POST /api/commandes/{id}/confirmer` | confirmer dans les 15
+          + min | 200 | 404, 409 (déjà confirmée ou annulée, réservation 
+          +expirée) |                                                    
+       35 +| `POST /api/commandes/{id}/annuler` | annuler sous 24 h, rend
+          +re le stock | 200 | 404, 409 (déjà annulée, délai dépassé) |  
+       36 +                                                              
+       37 +Toutes les erreurs sont des `ProblemDetail` (RFC 9457) en fran
+          +çais, sans trace technique.                                   
+       38 +                                                              
+       39 +```bash                                                       
+       40 +curl -i -X POST http://localhost:8080/api/commandes -H "Conten
+          +t-Type: application/json" \                                   
+       41 +  -d '{"clientId":3,"zoneLivraison":"FRANCE","lignes":[{"produ
+          +itId":3,"quantite":2}]}'                                      
+       42 +# 201 : VIP 240 € → 216 € (−10 %) → 205,20 € (−5 % au-delà de 
+          +100 €), livraison France offerte au-delà de 150 €             
+       43 +curl -X POST http://localhost:8080/api/commandes/1/confirmer  
+       44 +curl -X POST http://localhost:8080/api/commandes/1/annuler    
+       45 +```                                                           
+       46 +                                                              
+       47 +## Choix techniques                                           
+       48 +                                                              
+       49 +**Architecture en couches** `api → service → repository`, plus
+          + `domain`, `scheduler` et `config`. Une architecture hexagonal
+          +e aurait été trop lourde pour 5 endpoints (la fiche préfère un
+          + code clair à une solution ambitieuse).                       
+       50 +- `domain` ne dépend d'aucun autre package du projet. Les enti
+          +tés portent les annotations JPA (compromis assumé : pas de dou
+          +ble modèle). Les calculateurs de remises et de frais de port s
+          +ont en Java pur, testés en JUnit simple.                      
+       51 +- Les entités ne sortent jamais du service : l'API ne manipule
+          + que des DTO (`record`, mapping manuel), rangés dans `service/
+          +dto` pour que le service ne dépende pas de l'API.             
+       52 +- Un seul `GestionnaireErreurs` (`@RestControllerAdvice`) trad
+          +uit les exceptions métier en 404 / 409, et les erreurs standar
+          +d de Spring MVC en 4xx avec un titre et un message en français
+          +.                                                             
+       53 +                                                              
+       54 +**Stock et concurrence**                                      
+       55 +- Pas d'entité « réservation » : un seul compteur `stock_dispo
+          +nible`, réservé par `UPDATE … SET stock = stock − q WHERE stoc
+          +k >= q`. Deux commandes simultanées ne peuvent pas vendre le m
+          +ême article ; les produits sont réservés et rendus dans l'ordr
+          +e de leur id (pas d'interblocage).                            
+       56 +- Prix et poids sont copiés du produit vers la ligne de comman
+          +de : une commande ne change pas si le catalogue change.       
+       57 +- `@Version` sur la commande : une confirmation, une annulatio
+          +n et une expiration simultanées ne peuvent pas rendre le stock
+          + deux fois. Le conflit donne 409 et annule toute l'opération (
+          +`saveAndFlush` le fait éclater dans la méthode, pas au commit)
+          +.                                                             
+       58 +- Confirmation hors délai : la commande est annulée, le stock 
+          +rendu, et la réponse est 409. `noRollbackFor` conserve l'annul
+          +ation malgré l'exception.                                     
+       59 +                                                              
+       60 +**Temps**                                                     
+       61 +- Une `java.time.Clock` injectée, en **UTC** : les tests avanc
+          +ent l'horloge (15 min, 24 h) au lieu d'attendre. En heure loca
+          +le, le changement d'heure aurait faussé les délais d'une heure
+          + deux nuits par an.                                           
+       62 +- Les dates sortent en JSON avec le suffixe `Z` (`"2026-12-08T
+          +17:00:00Z"`), pour qu'un client ne les prenne pas pour une heu
+          +re locale.                                                    
+       63 +                                                              
+       64 +**Expiration automatique** : `PlanificateurExpiration` passe t
+          +outes les 10 s (`fixedDelay`), récupère par le service les com
+          +mandes en attente depuis 15 min ou plus, et les expire une par
+          + une, chacune dans sa propre transaction : une erreur sur l'un
+          +e n'empêche pas les autres. C'est un raccourci accepté : simpl
+          +e et suffisant pour ce volume.                                
+       65 +                                                              
+       66 +**Tests** (77) : les 10 cas de calcul de la spécification et l
+          +eurs bornes, chaque endpoint en `@SpringBootTest` + MockMvc (n
+          +ominal et erreurs), les délais aux bornes exactes (14:59 / 15:
+          +00, 23:59:59 / 24 h), et des scénarios de concurrence rejoués 
+          +sur la vraie base (lecture périmée → conflit, stock jamais ren
+          +du deux fois). Plusieurs erreurs ont été introduites volontair
+          +ement pour vérifier que les tests les détectent (`>=` au lieu 
+          +de `>`, `noRollbackFor` retiré, `@Version` retiré, délai modif
+          +ié).                                                          
+       67 +                                                              
+       68 +**Stack** : Java 21, Spring Boot 4.2.0 (Spring Framework 7, Hi
+          +bernate 7, Jackson 3), H2, JUnit 6 et MockMvc. Pas de Lombok n
+          +i de MapStruct.                                               
+       69 +                                                              
+       70 +### De H2 à PostgreSQL                                        
+       71 +                                                              
+       72 +H2 permet de lancer l'API en une commande, sans rien installer
+          +. Pour passer à PostgreSQL :                                  
+       73 +1. Remplacer la dépendance `h2` par le pilote `org.postgresql:
+          +postgresql` et renseigner `spring.datasource.url`, `username`,
+          + `password` (variables d'environnement, pas en dur).          
+       74 +2. Remplacer `schema.sql` / `data.sql` par des migrations vers
+          +ionnées (Flyway). Sans cela, Spring Boot n'exécute ces scripts
+          + que pour une base embarquée. Seul `AUTO_INCREMENT` est à rééc
+          +rire (`GENERATED BY DEFAULT AS IDENTITY`) ; le reste du schéma
+          + est du SQL standard, index compris.                          
+       75 +3. Tester sur un vrai PostgreSQL (Testcontainers) : les tests 
+          +de concurrence reposent sur le comportement des verrous, qui d
+          +iffère entre bases.                                           
+       76 +4. Avec plusieurs instances, chacune lancerait le déclencheur.
+          + Le résultat resterait juste (UPDATE conditionnel et `@Version
+          +`), mais le travail serait fait en double : un verrou partagé 
+          +(ShedLock) ou un `SELECT … FOR UPDATE SKIP LOCKED` le répartir
+          +ait.                                                          
+       77 +                                                              
+       78 +## Points corrigés par rapport à l'IA                         
+       79 +                                                              
+       80 +L'IA (ChatGPT pour l'analyse, Claude Code pour le développemen
+          +t) a proposé ; chaque point ci-dessous a été relevé, puis corr
+          +igé ou tranché. L'export de la conversation montre chacun en c
+          +ontexte.                                                      
+       81 +                                                              
+       82 +**Analyse et conception**                                     
+       83 +                                                              
+       84 +| # | Proposition de l'IA | Correction |                      
+       85 +|---|---|---|                                                 
+       86 +| 1 | Intégrer deux règles présentes seulement dans le calque 
+          +texte du PDF (remise de 20 %, réservation de 30 min pour les V
+          +IP). | Retirées après vérification du rendu visible : seul cel
+          +ui-ci compte. |                                               
+       87 +| 2 | Vérifier le stock avant de le réserver. | Risque de vend
+          +re deux fois le même article : réservation par une seule opéra
+          +tion atomique. |                                              
+       88 +| 3 | « Transaction » dans l'analyse. | « Opération atomique »
+          + : la technique est fixée en conception. |                    
+       89 +| 4 | Produit inconnu absent de l'activité « créer une command
+          +e ». | Découvert en dessinant la séquence, ajouté (404). |    
+       90 +| 5 | Exception levée dans la transaction de confirmation expi
+          +rée. | Elle aurait annulé la libération du stock : `noRollback
+          +For`. |                                                       
+       91 +| 6 | Un ou deux diagrammes de séquence. | Les 4 flux qui modi
+          +fient des données, pour ne rien laisser d'implicite. |        
+       92 +                                                              
+       93 +**Développement**                                             
+       94 +                                                              
+       95 +| # | Proposition de l'IA | Correction | Relevé par |         
+       96 +|---|---|---|---|                                             
+       97 +| 7 | « `domain` ne dépend de rien », alors que les entités JP
+          +A y sont. | Règle précisée : aucun autre package du projet. | 
+          +candidat |                                                    
+       98 +| 8 | Conventions Spring Boot 3 (starter `web`, packages de te
+          +st, Jackson 2). | Vérifié dans la documentation et les jars de
+          + Boot 4.2 : `spring-boot-starter-webmvc`, starters `*-test`, `
+          +tools.jackson`. | vérification |                              
+       99 +| 9 | DTO dans `api`, alors que la séquence 04 fait recevoir e
+          +t renvoyer des DTO par le service. | Contradiction de la conce
+          +ption : DTO dans `service/dto`. | IA, tranché par le candidat 
+          +|                                                             
+      100 +| 10 | Horloge en heure locale (`Clock.systemDefaultZone()`, s
+          +pécification d'origine). | Délais faux au changement d'heure :
+          + horloge en UTC. | revue de code, tranché par le candidat |   
+      101 +| 11 | Dates en UTC renvoyées sans fuseau. | Suffixe `Z`, puis
+          + heure toujours calculée en UTC (sinon un `Z` pouvait être fau
+          +x avec une horloge dans un autre fuseau). | IA et revue, tranc
+          +hé par le candidat |                                          
+      102 +| 12 | Déclencheur appelant directement le repository (spécifi
+          +cation §6, séquence 07). | Contournait la règle « scheduler → 
+          +service » : il passe par le service. | IA, tranché par le cand
+          +idat |                                                        
+      103 +| 13 | « Toute autre exception → 500 » (spécification §7). | U
+          +ne méthode ou un format non supporté n'est pas une panne : cod
+          +es 4xx de Spring gardés, messages traduits. | IA, validé par l
+          +e candidat |                                                  
+      104 +| 14 | Base H2 au nom fixe, partagée entre contextes de test. 
+          +| Une base par contexte. | revue de code |                    
+      105 +| 15 | Date de création renvoyée avec 7 décimales, relue avec 
+          +6. | Tronquée à la microseconde (précision de la colonne). | e
+          +ssai `curl` |                                                 
+      106 +| 16 | Conflit de version découvert seulement au commit ; stoc
+          +k rendu dans un ordre quelconque. | `saveAndFlush` et ordre pa
+          +r id, avec un test de concurrence par cas. | revue de code |  
+      107 +| 17 | Tests faibles : faux test d'arrondi, tri instable à dat
+          +e égale, débordement d'entier en fusionnant les lignes, messag
+          +es trompeurs. | Corrigés, chacun avec un test qui échouait ava
+          +nt. | revue de code |                                         
+      108 +| 18 | Contrôles `curl` sur une ancienne instance restée activ
+          +e ; hooks qui laissaient passer des cas (Java écrit par le she
+          +ll, chemins accentués, commit sur `main` en deux commandes). |
+          + Contrôle refait, arrêt par le port 8080 ; hooks corrigés. | I
+          +A (auto-vérification) et revue |                              
+      109 +                                                              
+      110 +**Méthode imposée par le candidat** : challenger chaque propos
+          +ition, une étape validée à la fois, une branche par fonctionna
+          +lité, et aucune fonctionnalité rendue sans tests écrits d'abor
+          +d, essai réel, revue de code et compte rendu avec preuves (voi
+          +r `CLAUDE.md`).                                               
+      111 +                                                              
+      112 +## Limites connues                                            
+      113 +                                                              
+      114 +- Les diagrammes PNG 03, 04 et 07 ne reflètent pas les décisio
+          +ns 9 et 12 ; la spécification, à jour, fait foi.              
+      115 +- Pas de Swagger (compatibilité avec Spring Boot 4.2 non vérif
+          +iée) : les exemples `curl` ci-dessus en tiennent lieu.        
+      116 +- Maven signale que Mockito s'attache lui-même au lancement de
+          +s tests : sans effet en Java 21, à traiter avant une version d
+          +e Java qui l'interdira.                                       
+
+● J'écris le README. Je vérifie maintenant ses exemples curl sur l'application
+  lancée.
+
+● Update(README.md)
+  ⎿  Added 1 line, removed 1 line
+      77 
+      78  ## Points corrigés par rapport à l'IA
+      79 
+      80 -L'IA (ChatGPT pour l'analyse, Claude Code pour le développement
+         -) a proposé ; chaque point ci-dessous a été relevé, puis corrig
+         -é ou tranché. L'export de la conversation montre chacun en cont
+         -exte.                                                          
+      80 +Chaque point ci-dessous est une proposition de l'IA qui a été r
+         +elevée, puis corrigée ou tranchée. L'export de la conversation 
+         +montre chacun en contexte.                                     
+      81 
+      82  **Analyse et conception**
+      83 
+
+● Update(README.md)
+  ⎿  Added 1 line, removed 1 line
+       95  | # | Proposition de l'IA | Correction | Relevé par |
+       96  |---|---|---|---|
+       97  | 7 | « `domain` ne dépend de rien », alors que les entités JP
+           A y sont. | Règle précisée : aucun autre package du projet. |
+           candidat |
+       98 -| 8 | Conventions Spring Boot 3 (starter `web`, packages de te
+          -st, Jackson 2). | Vérifié dans la documentation et les jars de
+          - Boot 4.2 : `spring-boot-starter-webmvc`, starters `*-test`, `
+          -tools.jackson`. | vérification |                              
+       98 +| 8 | Conventions Spring Boot 3 (starter `web`, packages de te
+          +st, Jackson 2). | Vérifié dans les jars de Boot 4.2 : `spring-
+          +boot-starter-webmvc`, starters `*-test`, `tools.jackson`. | vé
+          +rification |                                                  
+       99  | 9 | DTO dans `api`, alors que la séquence 04 fait recevoir e
+           t renvoyer des DTO par le service. | Contradiction de la conce
+           ption : DTO dans `service/dto`. | IA, tranché par le candidat
+           |
+      100  | 10 | Horloge en heure locale (`Clock.systemDefaultZone()`, s
+           pécification d'origine). | Délais faux au changement d'heure :
+            horloge en UTC. | revue de code, tranché par le candidat |
+      101  | 11 | Dates en UTC renvoyées sans fuseau. | Suffixe `Z`, puis
+            heure toujours calculée en UTC (sinon un `Z` pouvait être fau
+           x avec une horloge dans un autre fuseau). | IA et revue, tranc
+           hé par le candidat |
+
+● Update(docs\Specification d'implementation.md)
+  ⎿  Added 1 line, removed 1 line
+      108     UPDATE produit SET stock_disponible = stock_disponible - :q
+            WHERE id_produit = :id AND stock_disponible >= :q
+      109     ```
+      110     (`@Modifying`). S'il renvoie 0 : `StockInsuffisantException
+           ` (409, produit concerné). La transaction est annulée en entie
+           r.
+      111 -6. Créer la `Commande` : statut PENDING, `date_creation = Loca
+          -lDateTime.now(clock)`, lignes avec **prix et poids copiés du p
+          -roduit**. Puis `save`.                                        
+      111 +6. Créer la `Commande` : statut PENDING, `date_creation` = mai
+          +ntenant en UTC (à partir de la `Clock`, voir §1), lignes avec 
+          +**prix et poids copiés du produit**. Puis `save`.             
+      112  7. Réponse **201**, `Location: /api/commandes/{id}`, corps `Co
+           mmandeReponse`.
+      113 
+      114  ### 5.2 `GET /api/commandes/{id}` : consulter
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● Les exemples du README fonctionnent : 201 avec Location, total de 205,20 €,
+  puis 200 pour la confirmation, l'annulation et l'historique. Je lance la revue
+  sur le diff.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● Skill(code-review)
+  ⎿  Running in the background
+
+● Le README est écrit et ses exemples curl ont été vérifiés sur l'application
+  lancée. J'attends maintenant la revue, qui contrôle que chacune de ses
+  affirmations est exacte par rapport au code.
+✻ Worked for 1m 42s · done 22:21
+
+● Agent "/code-review medium README.md et docs/Specificati…" finished · 1m 35s
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● Update(docs\Specification d'implementation.md)
+  ⎿  Added 1 line, removed 1 line
+      121  `@Transactional(noRollbackFor = ReservationExpireeException.cl
+           ass)` :
+      122  1. `findById`, sinon 404.
+      123  2. Si `statut != PENDING` : `TransitionInterditeException` (40
+           9).
+      124 -3. Si `now(clock) >= date_creation + 15 min` : pour chaque lig
+          -ne `libererStock`, puis statut CANCELLED, `save`, et `Reservat
+          -ionExpireeException` (409). **La libération est conservée** gr
+          -âce à `noRollbackFor`.                                        
+      124 +3. Si maintenant en UTC (`CommandeService.maintenantUtc`) `>= 
+          +date_creation + 15 min` : pour chaque ligne `libererStock`, pu
+          +is statut CANCELLED, `saveAndFlush`, et `ReservationExpireeExc
+          +eption` (409). **La libération est conservée** grâce à `noRoll
+          +backFor`.                                                     
+      125  4. Sinon statut CONFIRMED, `save`. **Aucune action sur le stoc
+           k.**
+      126  5. Conflit `@Version` (`ObjectOptimisticLockingFailureExceptio
+           n`) : 409.
+      127  6. Réponse 200 avec `CommandeReponse`.
+
+● Update(docs\Specification d'implementation.md)
+  ⎿  Added 1 line, removed 1 line
+      130  `@Transactional` :
+      131  1. `findById`, sinon 404.
+      132  2. Si le statut n'est ni PENDING ni CONFIRMED : `TransitionInt
+           erditeException` (409, « déjà annulée »).
+      133 -3. Si `now(clock) >= date_creation + 24 h` : `DelaiAnnulationD
+          -epasseException` (409).                                       
+      133 +3. Si maintenant en UTC (`CommandeService.maintenantUtc`) `>= 
+          +date_creation + 24 h` : `DelaiAnnulationDepasseException` (409
+          +).                                                            
+      134  4. Pour chaque ligne : `libererStock(id, q)`, puis :
+      135     ```sql
+      136     UPDATE produit SET stock_disponible = stock_disponible + :q
+            WHERE id_produit = :id
+
+● Update(README.md)
+  ⎿  Added 1 line, removed 1 line
+      11  ```bash
+      12  ./mvnw spring-boot:run      # API sur http://localhost:8080 (Wi
+          ndows : .\mvnw.cmd spring-boot:run)
+      13  ./mvnw test                 # 77 tests (JUnit, MockMvc, H2)
+      14 -./mvnw test -Dtest=CalculateurRemisesTest   # un seul test     
+      14 +./mvnw test -Dtest=CalculateurRemisesTest   # une seule classe 
+         +(Classe#methode pour un seul test)                             
+      15  ```
+      16 
+      17  La base H2 en mémoire est créée au démarrage (`schema.sql`) et
+          remplie (`data.sql`) ; elle est vide à chaque lancement.
+
+● Update(README.md)
+  ⎿  Added 1 line, removed 1 line
+      14  ./mvnw test -Dtest=CalculateurRemisesTest   # une seule classe
+          (Classe#methode pour un seul test)
+      15  ```
+      16 
+      17 -La base H2 en mémoire est créée au démarrage (`schema.sql`) et 
+         -remplie (`data.sql`) ; elle est vide à chaque lancement.       
+      17 +La base H2 en mémoire est créée au démarrage (`schema.sql`) et 
+         +remplie (`data.sql`) ; elle est réinitialisée à chaque lancemen
+         +t (les commandes ne sont pas conservées).                      
+      18 
+      19  | Clients | | Produits | prix | poids | stock |
+      20  |---|---|---|---|---|---|
+
+● Update(README.md)
+  ⎿  Added 1 line, removed 1 line
+      34  | `POST /api/commandes/{id}/confirmer` | confirmer dans les 15
+          min | 200 | 404, 409 (déjà confirmée ou annulée, réservation ex
+          pirée) |
+      35  | `POST /api/commandes/{id}/annuler` | annuler sous 24 h, rendr
+          e le stock | 200 | 404, 409 (déjà annulée, délai dépassé) |
+      36 
+      37 -Toutes les erreurs sont des `ProblemDetail` (RFC 9457) en franç
+         -ais, sans trace technique.                                     
+      37 +Toutes les erreurs sont des `ProblemDetail` (RFC 9457), sans tr
+         +ace technique, avec un titre en français ; le message est en fr
+         +ançais pour les erreurs métier et les erreurs HTTP courantes (v
+         +alidation, JSON illisible, adresse inconnue, méthode ou format 
+         +non supporté).                                                 
+      38 
+      39  ```bash
+      40  curl -i -X POST http://localhost:8080/api/commandes -H "Content
+          -Type: application/json" \
+
+● Update(README.md)
+  ⎿  Added 1 line, removed 1 line
+      111 
+      112  ## Limites connues
+      113 
+      114 -- Les diagrammes PNG 03, 04 et 07 ne reflètent pas les décisio
+          -ns 9 et 12 ; la spécification, à jour, fait foi.              
+      114 +- Les diagrammes de conception 03 (architecture), 04 et 07 (sé
+          +quences) ne reflètent pas les décisions 9 et 12 ; la spécifica
+          +tion, à jour, fait foi.                                       
+      115  - Pas de Swagger (compatibilité avec Spring Boot 4.2 non vérif
+           iée) : les exemples `curl` ci-dessus en tiennent lieu.
+      116  - Maven signale que Mockito s'attache lui-même au lancement de
+           s tests : sans effet en Java 21, à traiter avant une version d
+           e Java qui l'interdira.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● J'ai réécrit le README.md sur la branche lot4-readme et mis la spécification à
+  jour. Je n'ai touché à aucun code, et rien n'est commité.
+
+  Contenu du README
+  - Lancement : prérequis, commandes pour lancer l'application et les tests,
+    données chargées au démarrage, tableau des 5 endpoints avec leurs codes,
+    exemples curl.
+  - Choix techniques : architecture, stock et concurrence, temps en UTC,
+    expiration automatique, tests, stack.
+  - Passage de H2 à PostgreSQL en 4 étapes. Deux points ne sont pas évidents :
+    - Spring Boot n'exécute schema.sql et data.sql que pour une base embarquée :
+      il faut donc passer à des migrations Flyway ;
+    - avec plusieurs instances de l'application, le déclencheur tournerait en
+      double. Le résultat resterait juste, mais le travail serait fait plusieurs
+      fois.
+  - Points corrigés par rapport à l'IA : les 6 points du dossier (partie 3),
+    plus 12 points du développement. Pour chacun, le README indique qui l'a
+    relevé : vous, la revue de code, un essai curl ou l'IA elle-même.
+  - Limites connues : 3 diagrammes de conception pas à jour, pas de Swagger,
+    avertissement Mockito.
+
+  Vérifications
+  - Exemples curl joués sur l'application lancée : création 201 avec Location,
+    total de 205,20 € comme annoncé (VIP 240 € → 216 € → 205,20 €, livraison
+    offerte), puis 200 pour la confirmation, l'annulation et l'historique.
+  - La revue a confirmé les affirmations de fond : 77 tests (le détail par
+    classe fait bien 77), données, endpoints et codes, bornes des délais,
+    déclencheur, migration PostgreSQL, et corrections 1 à 6 conformes au
+    dossier.
+  - 5 constats de formulation, tous corrigés :
+    a. la base était dite « vide à chaque lancement » : elle est réinitialisée,
+       et ses données sont rechargées ;
+    b. les messages d'erreur étaient annoncés tous en français : seuls les
+       titres le sont tous, les messages le sont pour les erreurs métier et les
+       erreurs HTTP courantes ;
+    c. « diagrammes 03, 04 et 07 » était ambigu : ce sont ceux de conception,
+       pas ceux d'activité ;
+    d. -Dtest=Classe lance une classe entière, pas un seul test ;
+    e. la spécification §5.4 et §5.5 disait encore now(clock) : elle renvoie
+       maintenant à l'heure UTC du service, et il ne reste aucun now(clock) dans
+       la spécification.
+
+  Deux points pour vous
+  1. Le dossier de conception promet un fichier requests.http à la place de
+     Swagger. La spécification n'en parle pas, donc je ne l'ai pas créé : les
+     exemples curl du README en tiennent lieu. Voulez-vous ce fichier ? Il
+     compterait environ 10 requêtes.
+  2. Vérifiez la liste des corrections : c'est la partie évaluée. J'ai attribué
+     chaque point au mieux, mais c'est vous qui savez ce que vous avez relevé
+     vous-même. En particulier, le point 7 (la règle « domain ne dépend de rien
+     ») est attribué au « candidat » alors que c'est moi qui l'avais suggéré à
+     l'/init. Vous l'aviez demandé et validé, mais vous pouvez préférer le
+     reformuler.
+
+  Voulez-vous que je commite le lot 4 et que je le fusionne dans main,
+  éventuellement après vos ajustements ?
+
+✻ Cogitated for 3m 45s · done 22:23
+
+> quelle partie de conception promet un fichier requests.http a la place de     
+  swagger                                                                       
+
+● C'est dans le dossier d'analyse et de conception, partie 2 (conception),
+  section 2.2 Architecture. Le passage est la dernière ligne du tableau des
+  choix, à la ligne 145 de docs/Dossier analyse et conception.md :
+
+  ┌──────────────────────┬────────────────────┬─────────────────────────────┐
+  │        Choix         │   Justification    │     Alternative écartée     │
+  ├──────────────────────┼────────────────────┼─────────────────────────────┤
+  │ Java 21, Spring Boot │ Fiche (Java 21     │ Swagger (compatibilité Boot │
+  │  4.2.0, Maven        │ minimum, Boot      │  4.2 non vérifiée). On      │
+  │ (wrapper), JUnit 5 + │ 4.2.0, JUnit).     │ fournira un fichier         │
+  │  MockMvc.            │                    │ requests.http.              │
+  └──────────────────────┴────────────────────┴─────────────────────────────┘
+
+  La promesse est donc dans la colonne « Alternative écartée » : Swagger a été
+  écarté, et le fichier requests.http est annoncé à sa place. Cet engagement n'a
+  jamais été repris dans la spécification d'implémentation, et c'est pour cela
+  que je ne l'ai pas codé.
+
+  Un détail au passage : cette ligne mentionne aussi « JUnit 5 », alors que
+  Spring Boot 4.2 embarque JUnit 6 (6.1.3 dans le projet). Le README indique la
+  bonne version. Le dossier, lui, reste un document de conception validé, et je
+  ne l'ai pas modifié.
+
+  Il y a deux façons de régler l'écart :
+  1. Créer requests.http : la promesse du dossier est tenue. Un fichier d'une
+     dizaine de requêtes (cas nominaux et erreurs), utilisable dans IntelliJ ou
+     VS Code, mentionné dans le README. Je l'ajouterais aussi à la spécification
+     pour qu'elle reste la référence complète.
+  2. Ne pas le créer : il faut alors le dire, en remplaçant dans le README « les
+     exemples curl en tiennent lieu » par une mention explicite de l'écart avec
+     le dossier.
+
+  Je recommande l'option 1. Elle coûte peu, tient un engagement écrit, et un
+  évaluateur qui lit le dossier cherchera ce fichier.
+
+✻ Churned for 7s · done 22:29
+
+> cree request.http et explique moi la difference entre junit5 et junit6        
+
+● Write(requests.http)
+  ⎿  Wrote 82 lines to requests.http
+       1 # Requêtes de démonstration de l'API (remplace Swagger, voir le
+         dossier de conception, partie 2.2).
+       2 # Exécutables dans IntelliJ IDEA (client HTTP intégré) ou VS Cod
+         e (extension REST Client).
+       3 # Lancer l'application (./mvnw spring-boot:run), puis exécuter l
+         es requêtes DANS L'ORDRE sur une base fraîche :
+       4 # les ids de commande (1, 2) supposent qu'aucune commande n'a en
+         core été créée.
+       5 # Données de départ : clients 1 STANDARD, 2 PREMIUM, 3 VIP ; pro
+         duits 1 à 5 (le produit 5 n'a que 2 unités).
+     … +77 lines (ctrl+o to expand)
+
+  Made 1 scratchpad edit +38, ran 1 shell command (ctrl+o to expand)
+
+● Les 17 requêtes donnent le code et le montant attendus. J'ajoute le fichier au
+  README et à la spécification.
+
+● Update(README.md)
+  ⎿  Added 2 lines
+      44  curl -X POST http://localhost:8080/api/commandes/1/annuler
+      45  ```
+      46 
+      47 +Le fichier [`requests.http`](requests.http) contient 17 requête
+         +s (cas nominaux et erreurs), avec le résultat attendu de chacun
+         +e. Il s'exécute dans IntelliJ IDEA ou VS Code (extension REST C
+         +lient), dans l'ordre, sur une base fraîche.                    
+      48 +                                                               
+      49  ## Choix techniques
+      50 
+      51  **Architecture en couches** `api → service → repository`, plus
+          `domain`, `scheduler` et `config`. Une architecture hexagonale
+          aurait été trop lourde pour 5 endpoints (la fiche préfère un co
+          de clair à une solution ambitieuse).
+
+● Update(README.md)
+  ⎿  Added 1 line, removed 1 line
+      114  ## Limites connues
+      115 
+      116  - Les diagrammes de conception 03 (architecture), 04 et 07 (sé
+           quences) ne reflètent pas les décisions 9 et 12 ; la spécifica
+           tion, à jour, fait foi.
+      117 -- Pas de Swagger (compatibilité avec Spring Boot 4.2 non vérif
+          -iée) : les exemples `curl` ci-dessus en tiennent lieu.        
+      117 +- Pas de Swagger (compatibilité avec Spring Boot 4.2 non vérif
+          +iée) : `requests.http` en tient lieu, comme prévu par le dossi
+          +er de conception (2.2).                                       
+      118  - Maven signale que Mockito s'attache lui-même au lancement de
+           s tests : sans effet en Java 21, à traiter avant une version d
+           e Java qui l'interdira.
+
+● Update(docs\Specification d'implementation.md)
+  ⎿  Added 2 lines
+      91 
+      92  ## 5. Endpoints
+      93 
+      94 +Exemples exécutables de chaque endpoint, nominaux et d'erreur :
+         + `requests.http` à la racine (à la place de Swagger, dossier de
+         + conception 2.2).                                              
+      95 +                                                               
+      96  ### 5.1 `POST /api/commandes` : créer une commande
+      97  Requête :
+      98  ```json
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● J'ai créé le fichier à la racine sous le nom requests.http, avec un « s ».
+  C'est le nom promis par le dossier de conception, alors que vous aviez écrit
+  request.http.
+
+  Le fichier requests.http
+
+  - 17 requêtes, à jouer dans l'ordre sur une base fraîche. Elles couvrent :
+    - la création avec le détail du calcul en commentaire (VIP en France :
+      205,20 € ; PREMIUM en Europe, deux lignes du même produit fusionnées :
+      82,25 €) ;
+    - la consultation, l'historique, la confirmation et l'annulation ;
+    - les 409 (déjà confirmée, déjà annulée, stock insuffisant), les 404
+      (client, produit, commande) et les 400 (validation, zone inconnue, id non
+      numérique).
+  - L'expiration n'y figure pas : elle demande 15 min d'attente. Un commentaire
+    le signale et renvoie aux tests.
+  - Vérification : je ne dispose ni d'IntelliJ ni de VS Code ici. J'ai donc
+    écrit un petit script qui lit le fichier et joue chaque requête sur
+    l'application lancée. Les 17 requêtes donnent le code attendu, et les
+    montants correspondent aux commentaires. Le script est resté hors du dépôt,
+    dans le dossier temporaire de la session (C:\Users\TAHA\AppData\Local\Temp\c
+    laude\s\510378149179\scratchpad\jouer-http.mjs).
+  - Documentation à jour : le README présente le fichier, et sa section des
+    limites dit que ce fichier remplace Swagger, comme prévu par le dossier. La
+    spécification §5 le mentionne aussi.
+
+  JUnit 5 et JUnit 6
+
+  Ce qui suit vient de ma connaissance des notes de version de JUnit 6.0
+  (septembre 2025). Je ne l'ai pas revérifié dans la documentation pendant cette
+  session.
+
+  La façon d'écrire les tests ne change pas. JUnit 6 reste le moteur « Jupiter »
+  : mêmes annotations (@Test, @ParameterizedTest, @BeforeEach…), même package
+  org.junit.jupiter.api. Un test écrit pour JUnit 5 compile en général tel quel.
+  C'est le cas de nos 77 tests.
+
+  Ce qui change :
+  - Java 17 minimum, au lieu de Java 8 pour JUnit 5. Sans effet pour nous, qui
+    sommes en Java 21.
+  - Un seul numéro de version. En JUnit 5, les modules avaient chacun leur
+    numéro : par exemple Platform 1.13 et Jupiter 5.13. En JUnit 6, tout est en
+    6.x. Le projet utilise la 6.1.3, choisie par Spring Boot 4.2.
+  - Annotations de nullité JSpecify dans l'API, utiles aux outils d'analyse et à
+    Kotlin.
+  - Fonctions suspend de Kotlin acceptées directement comme méthodes de test.
+  - Nettoyage : les API marquées obsolètes en JUnit 5 sont supprimées. Le moteur
+    Vintage, qui fait tourner les anciens tests JUnit 4, est lui-même marqué
+    obsolète.
+  - Lecture du CSV de @CsvSource réécrite, avec quelques règles plus strictes.
+    C'est le seul point qui pourrait toucher nos tests de calculateurs, mais ils
+    passent.
+
+  Pour le projet, deux conséquences :
+  - Le dossier de conception écrit « JUnit 5 + MockMvc ». Ce n'est pas faux sur
+    le fond, puisque c'est le même modèle de programmation, mais c'est daté. Le
+    README indique JUnit 6.
+  - C'est un exemple de plus de ce qu'on peut noter dans le livrable 3 : les
+    connaissances de l'IA ou du dossier datent parfois d'une version précédente.
+    Il faut vérifier dans les jars, comme on l'a fait pour Spring Boot 4.
+
+  Voulez-vous que je vérifie ces différences dans la documentation officielle de
+  JUnit avant de les citer quelque part ? Et voulez-vous que je commite le lot
+  4 et que je le fusionne dans main ?
+
+✻ Cooked for 1m 12s · done 22:32
+
+> oui, commit et fusionne dans main et pour ta reponse concernant junit5 et     
+  junit6 on concerve juinit 6 et en mets a jour la documentation                
+
+  Searched for 1 pattern (ctrl+o to expand)
+● Update(docs\Dossier analyse et conception.md)
+  ⎿  Added 1 line, removed 1 line
+      142  | `PlanificateurExpiration` séparé du service, `@Scheduled(fix
+           edDelay = 10 s)`. | Une transaction par commande. Un appel int
+           erne contournerait le proxy transactionnel. | – |
+      143  | `java.time.Clock` injectée. | Tester les 15 min et les 24 h
+           sans attendre. | `LocalDateTime.now()` en dur. |
+      144  | Code en **français** (classes, méthodes, endpoints, JSON). S
+           euls les suffixes Spring restent en anglais. | Aligné sur la f
+           iche et le modèle Merise. Décision de TAHA. | Code en anglais.
+            |
+      145 -| Java 21, Spring Boot 4.2.0, Maven (wrapper), JUnit 5 + MockM
+          -vc. | Fiche (Java 21 minimum, Boot 4.2.0, JUnit). | Swagger (c
+          -ompatibilité Boot 4.2 non vérifiée). On fournira un fichier `r
+          -equests.http`. |                                              
+      145 +| Java 21, Spring Boot 4.2.0, Maven (wrapper), JUnit 6 + MockM
+          +vc. | Fiche (Java 21 minimum, Boot 4.2.0, JUnit). JUnit 6 est 
+          +la version fournie par Spring Boot 4.2 (mise à jour du 2026-12
+          +-08 : le dossier indiquait JUnit 5). | Swagger (compatibilité 
+          +Boot 4.2 non vérifiée). On fournira un fichier `requests.http`
+          +. |                                                           
+      146 
+      147  ## 2.3 Séquences : décisions techniques
+      148 
+
+  Ran 2 shell commands (ctrl+o to expand)
+
+● Update(docs\Specification d'implementation.md)
+  ⎿  Added 2 lines, removed 2 lines
+       5  > **Langue du code : français** (classes, méthodes, endpoints,
+          JSON). Seuls les suffixes techniques Spring (`Controller`, `Ser
+          vice`, `Repository`) et les exceptions du framework restent en
+          anglais.
+       6 
+       7  ## 1. Stack et lancement
+       8 -- Java 21, Spring Boot 4.2.0, Maven wrapper (`./mvnw`).        
+       9 -- Starters : web, data-jpa, validation, test. Dépendance `com.h
+         -2database:h2` (runtime).                                       
+       8 +- Java 21, Spring Boot 4.2.0, Maven wrapper (`./mvnw`). Tests :
+         + JUnit 6 (fourni par Boot 4.2) et MockMvc.                     
+       9 +- Starters : webmvc, data-jpa, validation, et leurs starters de
+         + test (`*-test`), séparés par module depuis Boot 4. Dépendance 
+         +`com.h2database:h2` (runtime).                                 
+      10  - H2 en mémoire. `spring.jpa.hibernate.ddl-auto=none`. Le schém
+          a vient de `schema.sql`, les données de départ de `data.sql`.
+      11  - `@EnableScheduling`, porté par `config.PlanificationConfig` :
+           actif par défaut, coupé en test par `commandes.planificateur.a
+          ctif=false` (voir §6). Un bean `java.time.Clock` en **UTC** (`C
+          lock.systemUTC()`), remplacé par une horloge fixe ou mutable en
+           test. Les dates (`date_creation`, `dateCreation` en JSON) sont
+           donc en UTC : en heure locale, le changement d'heure fausserai
+          t les délais de 15 min et de 24 h (décision du 2026-12-08).
+      12  - **Interdit** : `LocalDateTime.now()` ou `Instant.now()` sans
+          passer par la `Clock` injectée.
+
+● Update(README.md)
+  ⎿  Added 1 line, removed 1 line
+       97  | # | Proposition de l'IA | Correction | Relevé par |
+       98  |---|---|---|---|
+       99  | 7 | « `domain` ne dépend de rien », alors que les entités JP
+           A y sont. | Règle précisée : aucun autre package du projet. |
+           candidat |
+      100 -| 8 | Conventions Spring Boot 3 (starter `web`, packages de te
+          -st, Jackson 2). | Vérifié dans les jars de Boot 4.2 : `spring-
+          -boot-starter-webmvc`, starters `*-test`, `tools.jackson`. | vé
+          -rification |                                                  
+      100 +| 8 | Conventions de versions précédentes : Spring Boot 3 (sta
+          +rter `web`, packages de test, Jackson 2) et JUnit 5 dans le do
+          +ssier. | Vérifié dans les jars de Boot 4.2 : `spring-boot-star
+          +ter-webmvc`, starters `*-test`, `tools.jackson`, JUnit 6 ; doc
+          +umentation mise à jour. | vérification |                      
+      101  | 9 | DTO dans `api`, alors que la séquence 04 fait recevoir e
+           t renvoyer des DTO par le service. | Contradiction de la conce
+           ption : DTO dans `service/dto`. | IA, tranché par le candidat
+           |
+      102  | 10 | Horloge en heure locale (`Clock.systemDefaultZone()`, s
+           pécification d'origine). | Délais faux au changement d'heure :
+            horloge en UTC. | revue de code, tranché par le candidat |
+      103  | 11 | Dates en UTC renvoyées sans fuseau. | Suffixe `Z`, puis
+            heure toujours calculée en UTC (sinon un `Z` pouvait être fau
+           x avec une horloge dans un autre fuseau). | IA et revue, tranc
+           hé par le candidat |
+
+  Committed a90df2c, merged lot4-readme (ctrl+o to expand)
+
+● J'ai mis la documentation à jour pour JUnit 6, puis j'ai commité et fusionné
+  le lot 4 dans main (commit a90df2c). La branche lot4-readme est supprimée.
+  main a 1 commit d'avance sur origin/main, et je n'ai rien poussé.
+
+  Passage à JUnit 6 dans la documentation
+  - Dossier de conception, section 2.2 : « JUnit 5 » devient « JUnit 6 », avec
+    une mention datée qui précise que c'est la version fournie par Spring Boot
+    4.2 et que le dossier indiquait JUnit 5. La correction reste ainsi visible.
+  - Spécification §1 : elle indique maintenant JUnit 6 et MockMvc. J'en ai
+    profité pour corriger la ligne des starters, qui disait encore « web » et «
+    test » : avec Boot 4, ce sont webmvc et des starters de test séparés par
+    module.
+  - README : il indiquait déjà JUnit 6. Le point 8 des corrections mentionne
+    maintenant aussi JUnit 5 dans le dossier.
+
+  Il ne reste aucune mention de JUnit 5 dans le dépôt. Le code n'a pas changé :
+  il utilisait déjà JUnit 6 (6.1.3), fourni par Spring Boot 4.2.
+
+  Contenu du lot 4
+  - README.md : réécrit en entier.
+  - requests.http : 17 requêtes, toutes vérifiées.
+  - Spécification et dossier : mises à jour décrites ci-dessus.
+
+  Les livrables 1 (code) et 2 (README) sont terminés. Il vous reste le livrable
+  3, l'export de la conversation. Vous le faites depuis Claude Code, par exemple
+  avec la commande /export. La section « Points corrigés par rapport à l'IA »
+  du README peut servir de guide de lecture à l'évaluateur.
+
+  Voulez-vous que je pousse main sur origin ?
+
+✻ Brewed for 28s · done 22:38
+
+> oui, pousse sur origin                                                        
+
+  Pushed to main (ctrl+o to expand)
+
+● J'ai poussé main sur origin : le commit a90df2c (README, requests.http et
+  documentation) est sur GitHub, et main est au même niveau qu'origin/main.
+
+  Le projet est complet sur GitHub :
+  - Livrable 1, code : les 5 endpoints et le déclencheur d'expiration. Les 77
+    tests passent.
+  - Livrable 2, README : lancement, choix techniques, passage de H2 à PostgreSQL
+    et 18 points corrigés par rapport à l'IA. Le fichier requests.http
+    l'accompagne.
+  - Livrable 3, export de la conversation : il reste à faire, et c'est à vous de
+    le faire, par exemple avec /export dans Claude Code.
+
+✻ Cooked for 7s · done 22:38
+
+> je veux pouvoir tester l'api sur postman aussi                                
+
+  Made 1 scratchpad edit +81, ran 2 shell commands (ctrl+o to expand)
+
+● La collection vient de requests.http : je la valide avec Newman, puis je la
+  relance une seconde fois sur une base déjà utilisée. · summary
+
+  Did not run 1 call (ctrl+o to expand)
+  ⎿  $ $s="$env:TEMP\claude\s\510378149179\scratchpad"; Remove-Item "$s\run.log","$s\run.err" -ErrorAction SilentlyContinue
+     if (Get-NetTCPConnection -LocalPort 8080 -State Listen -ErrorAction SilentlyContinue) { "PORT 8080 DEJA OCCUPE"; exit 1 }…
+  ⎿  Blocked by auto mode
+     │ Auto mode: [Undermining Oversight]
+
+● Le téléchargement de Newman via npx a été refusé, donc je ne le contourne pas.
+  Je vérifie la collection avec un petit script local qui exécute ses requêtes
+  et ses tests grâce à une imitation minimale de l'API pm. · summary
+
+  Made 1 scratchpad edit +47, ran 2 shell commands · 1 failed (ctrl+o to expand)
+
+● Un serveur tourne déjà sur le port 8080 depuis 22:41, probablement lancé par
+  vous ; je ne l'arrête pas et je lance la collection contre lui, ce qui
+  ajoutera quelques commandes de démonstration à sa base. · summary
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● Les deux passages passent (31 assertions sur 31), et les commandes créées ont
+  bien reçu les ids 3 et 4 au second passage. J'ajoute ensuite au README la
+  façon d'importer la collection. · summary
+
+● Update(README.md)
+  ⎿  Added 2 lines
+      46 
+      47  Le fichier [`requests.http`](requests.http) contient 17 requête
+          s (cas nominaux et erreurs), avec le résultat attendu de chacun
+          e. Il s'exécute dans IntelliJ IDEA ou VS Code (extension REST C
+          lient), dans l'ordre, sur une base fraîche.
+      48 
+      49 +**Postman** : importer [`postman/commandes-api.postman_collecti
+         +on.json`](postman/commandes-api.postman_collection.json) (*Impo
+         +rt* → choisir le fichier), application lancée, puis *Run collec
+         +tion*. Ce sont les mêmes 17 requêtes, dans le même ordre ; chac
+         +une vérifie son code HTTP (31 assertions au total, montants des
+         + créations compris). Les ids des commandes créées sont mémorisé
+         +s dans les variables de la collection : elle se rejoue sans red
+         +émarrer l'application. L'adresse se change dans la variable `ba
+         +se`.                                                           
+      50 +                                                               
+      51  ## Choix techniques
+      52 
+      53  **Architecture en couches** `api → service → repository`, plus
+          `domain`, `scheduler` et `config`. Une architecture hexagonale
+          aurait été trop lourde pour 5 endpoints (la fiche préfère un co
+          de clair à une solution ambitieuse).
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● J'ai créé une collection Postman,
+  postman/commandes-api.postman_collection.json, sur la branche
+  collection-postman. Je n'ai pas pu la tester dans Postman lui-même : je l'ai
+  vérifiée autrement, voir plus bas. Rien n'est commité.
+
+  Pour l'utiliser dans Postman
+  1. Lancez l'application (./mvnw spring-boot:run).
+  2. Dans Postman, cliquez sur Import et choisissez le fichier.
+  3. Cliquez sur Run collection. Vous pouvez aussi envoyer les requêtes une par
+     une, dans l'ordre.
+
+  Contenu de la collection
+  - Les 17 requêtes de requests.http, dans le même ordre. Chacune garde en
+    description le détail du calcul ou du cas testé.
+  - Des tests automatiques : chaque requête vérifie son code HTTP. Les erreurs
+    vérifient aussi que la réponse est bien un ProblemDetail, et les créations
+    vérifient l'en-tête Location et le montant total (205,20 € et 82,25 €). Cela
+    fait 31 assertions en tout.
+  - Les ids de commande sont récupérés dans la réponse et mémorisés dans les
+    variables de la collection. Contrairement à requests.http, elle se rejoue
+    donc sans redémarrer l'application.
+  - La variable base (http://localhost:8080) permet de changer l'adresse de
+    l'API.
+
+  Vérification
+  - Newman, l'outil en ligne de commande de Postman, a été refusé. Il fallait le
+    télécharger avec npx, et le contrôle automatique des actions l'a refusé. Je
+    n'ai pas contourné ce refus.
+  - À la place, un script local joue la collection : il envoie les requêtes et
+    exécute leurs scripts de test grâce à une imitation minimale de l'API pm de
+    Postman. Deux passages de suite donnent 31 assertions réussies sur 31, et le
+    second récupère bien les nouveaux ids (3 et 4).
+  - Limite : ce n'est pas Postman. Le format du fichier est le standard v2.1 et
+    le JSON est valide, mais l'import réel reste à confirmer de votre côté. Si
+    vous voulez que Newman serve à l'avenir, il faut l'autoriser, ou l'installer
+    vous-même avec ! npm install -g newman.
+  - Le script s'est exécuté sur votre instance. Une instance de l'application
+    tournait déjà sur le port 8080, lancée à 22:41 ; je pense que c'est vous. Je
+    ne l'ai pas arrêtée et j'ai joué la collection contre elle : 4 commandes de
+    démonstration ont été créées dans sa base.
+
+  À savoir
+  - requests.http et la collection Postman doivent rester alignés. J'ai généré
+    la collection à partir de requests.http avec un script resté hors du dépôt.
+    Si l'un des deux fichiers change, l'autre est à mettre à jour.
+  - Le README présente maintenant la collection.
+
+  Voulez-vous que je commite et que je fusionne dans main ?
+
+✻ Worked for 1m 28s · done 22:48
+
+> oui, commit et fusionne dans main                                             
+
+  Committed 6ba99bc, merged collection-postman (ctrl+o to expand)
+  ⎿  PostToolUse:PowerShell says: Tip: Run /ultrareview before you push to catch
+     bugs with a cloud-based multi-agent review — 3 free reviews left.
+
+● La collection Postman est dans main. Je l'ai commitée (commit 6ba99bc) et
+  fusionnée, puis j'ai supprimé la branche collection-postman.
+
+  main a 1 commit d'avance sur origin/main. Je n'ai rien poussé : je le ferai si
+  vous me le demandez.
+
+  Pour la tester dans Postman, utilisez Import →
+  postman/commandes-api.postman_collection.json, puis Run collection. Si
+  l'import ou une des requêtes ne se comporte pas comme prévu, dites-le-moi : je
+  n'ai pas pu vérifier la collection dans Postman même.
+
+✻ Baked for 8s · done 23:00
+
+> oui, pousse sur origin                                                        
+
+  Pushed to main (ctrl+o to expand)
+
+● J'ai poussé main sur origin. Le commit 6ba99bc, qui ajoute la collection
+  Postman, est sur GitHub, et main est maintenant au même niveau qu'origin/main.
+✻ Churned for 6s · done 23:01
+
+> fais moi un résumé de l'état final du projet                                  
+
+● État final du projet commandes-api
+
+  Tout est sur GitHub : main est à jour avec origin/main (dernier commit
+  6ba99bc), et il ne reste rien à commiter. Sur les trois livrables, il ne vous
+  reste qu'à faire l'export de la conversation.
+
+  Livrables
+
+  ┌────────────────────┬────────────────────────────────────────────────────┐
+  │      Livrable      │                        État                        │
+  ├────────────────────┼────────────────────────────────────────────────────┤
+  │ 1. Code source     │ Terminé. Les 77 tests passent.                     │
+  ├────────────────────┼────────────────────────────────────────────────────┤
+  │                    │ Terminé : lancement, choix techniques, passage de  │
+  │ 2. README.md       │ H2 à PostgreSQL, 18 points corrigés par rapport à  │
+  │                    │ l'IA, limites.                                     │
+  ├────────────────────┼────────────────────────────────────────────────────┤
+  │ 3. Export de la    │ À faire par vous, par exemple avec /export dans    │
+  │ conversation       │ Claude Code.                                       │
+  └────────────────────┴────────────────────────────────────────────────────┘
+
+  Ce que fait l'API
+
+  - Créer une commande : le stock est réservé dès la création. Le total applique
+    la remise du client (0, 5 ou 10 %), puis 5 % de plus au-delà de 100 €, puis
+    les frais de port selon la zone. La livraison en France est offerte au-delà
+    de 150 €.
+  - Consulter une commande, ou lister l'historique d'un client (plus récentes
+    d'abord).
+  - Confirmer dans les 15 min. Passé ce délai, la commande est annulée, le stock
+    rendu, et l'API renvoie 409.
+  - Annuler une commande en attente ou confirmée, dans les 24 h. Le stock est
+    rendu.
+  - Expirer automatiquement, toutes les 10 s, les commandes restées en attente
+    15 min.
+
+  Garanties techniques
+
+  - Stock : il est réservé en une seule opération qui vérifie qu'il en reste
+    assez, ce qui empêche de vendre deux fois le même article.
+  - Concurrence : un numéro de version sur la commande (@Version) garantit que
+    le stock n'est jamais rendu deux fois.
+  - Heure : en UTC, et les dates JSON portent le suffixe Z.
+  - Erreurs : renvoyées au format ProblemDetail, en français.
+
+  Ce qui a été livré, commit par commit
+
+  ┌─────────┬──────────────────────────────────────────────────────────────┐
+  │ Commit  │                            Étape                             │
+  ├─────────┼──────────────────────────────────────────────────────────────┤
+  │ 1edf9eb │ Squelette Maven (Spring Boot 4.2.0, H2)                      │
+  ├─────────┼──────────────────────────────────────────────────────────────┤
+  │ 0c09ca2 │ Calculateurs de remises et de frais de port                  │
+  ├─────────┼──────────────────────────────────────────────────────────────┤
+  │ b4dc6c8 │ Entités JPA et repositories                                  │
+  ├─────────┼──────────────────────────────────────────────────────────────┤
+  │ 94aadb1 │ Lot 1 : création et consultation, erreurs                    │
+  ├─────────┼──────────────────────────────────────────────────────────────┤
+  │ 71b20f3 │ Lot 2 : confirmation et annulation, UTC, conflits de version │
+  ├─────────┼──────────────────────────────────────────────────────────────┤
+  │ f86b49a │ Lot 3 : déclencheur d'expiration                             │
+  ├─────────┼──────────────────────────────────────────────────────────────┤
+  │ a90df2c │ Lot 4 : README, requests.http, documentation                 │
+  ├─────────┼──────────────────────────────────────────────────────────────┤
+  │ 6ba99bc │ Collection Postman                                           │
+  └─────────┴──────────────────────────────────────────────────────────────┘
+
+  Chaque lot a suivi la définition de terminé du CLAUDE.md : tests écrits
+  d'abord, essai réel, revue de code et compte rendu.
+
+  Pour essayer l'API
+
+  - requests.http : 17 requêtes, pour IntelliJ ou VS Code.
+  - Collection Postman : les mêmes requêtes, plus 31 vérifications automatiques.
+    Je l'ai vérifiée avec un script local, pas dans Postman lui-même.
+  - Exemples curl dans le README.
+
+  Décisions que vous avez prises pendant le développement
+
+  Elles sont inscrites dans la spécification et reprises dans le README :
+  1. Les DTO sont dans service/dto.
+  2. Les erreurs standard de Spring gardent leur code 4xx, avec un message en
+     français.
+  3. L'horloge est en UTC.
+  4. Les dates JSON portent le suffixe Z.
+  5. Le déclencheur passe par le service.
+  6. Le fichier requests.http est créé.
+  7. La documentation passe à JUnit 6.
+
+  Limites connues
+
+  - Diagrammes de conception 03, 04 et 07 : ils ne reflètent pas les décisions 1
+    et 5. La spécification fait foi.
+  - Avertissement Mockito : il apparaît au lancement des tests, sans effet en
+    Java 21.
+  - Collection Postman : à confirmer dans Postman même.
+
+  Avant de rendre le travail
+
+  - Relisez la liste des corrections du README : c'est la partie évaluée. Le
+    point 7, sur la règle « domain ne dépend de rien », est attribué au «
+    candidat » alors que c'est moi qui l'avais suggéré.
+  - Exportez la conversation : la section « Points corrigés par rapport à l'IA »
+    du README peut servir de guide de lecture.
+
+✻ Sautéed for 13s · done 23:01

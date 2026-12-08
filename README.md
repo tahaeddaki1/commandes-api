@@ -81,7 +81,7 @@ H2 permet de lancer l'API en une commande, sans rien installer. Pour passer à P
 
 ## Points corrigés par rapport à l'IA
 
-Chaque point ci-dessous est une proposition de l'IA qui a été relevée, puis corrigée ou tranchée. L'export de la conversation montre chacun en contexte.
+Chaque point ci-dessous est une proposition de l'IA qui a été relevée, puis corrigée ou tranchée. Les conversations (section suivante) montrent chacun en contexte.
 
 **Analyse et conception**
 
@@ -110,11 +110,19 @@ Chaque point ci-dessous est une proposition de l'IA qui a été relevée, puis c
 | 16 | Conflit de version découvert seulement au commit ; stock rendu dans un ordre quelconque. | `saveAndFlush` et ordre par id, avec un test de concurrence par cas. | revue de code |
 | 17 | Tests faibles : faux test d'arrondi, tri instable à date égale, débordement d'entier en fusionnant les lignes, messages trompeurs. | Corrigés, chacun avec un test qui échouait avant. | revue de code |
 | 18 | Contrôles `curl` sur une ancienne instance restée active ; hooks qui laissaient passer des cas (Java écrit par le shell, chemins accentués, commit sur `main` en deux commandes). | Contrôle refait, arrêt par le port 8080 ; hooks corrigés. | IA (auto-vérification) et revue |
+| 19 | Exposer le statut du client dans la réponse (la fiche décrit une commande avec « un client (identifiant + statut) »). | Refusé : la réponse ne porte que `clientId`, pour ne pas exposer le client dans la commande. Le statut reste en base et sert au calcul des remises. | candidat |
 
 **Méthode imposée par le candidat** : challenger chaque proposition, une étape validée à la fois, une branche par fonctionnalité, et aucune fonctionnalité rendue sans tests écrits d'abord, essai réel, revue de code et compte rendu avec preuves (voir `CLAUDE.md`).
 
+## Conversations avec l'IA
+
+L'intégralité des échanges avec l'IA (livrable 3), dans l'ordre du projet :
+
+| Phase | Outil | Conversation |
+|---|---|---|
+| Développement (lots 2 à 4, Postman) | Claude Code | [`docs/conversations/claude-code-developpement.txt`](docs/conversations/claude-code-developpement.txt) |
+
 ## Limites connues
 
-- Les diagrammes de conception 03 (architecture), 04 et 07 (séquences) ne reflètent pas les décisions 9 et 12 ; la spécification, à jour, fait foi.
 - Pas de Swagger (compatibilité avec Spring Boot 4.2 non vérifiée) : `requests.http` en tient lieu, comme prévu par le dossier de conception (2.2).
 - Maven signale que Mockito s'attache lui-même au lancement des tests : sans effet en Java 21, à traiter avant une version de Java qui l'interdira.

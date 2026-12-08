@@ -21,7 +21,7 @@ repository/  ClientRepository, ProduitRepository, CommandeRepository
 scheduler/   PlanificateurExpiration
 config/      ClockConfig
 ```
-Dépendances autorisées : api → service → repository. Tous peuvent utiliser domain. **domain ne dépend d'aucun autre package du projet** (les entités portent les annotations JPA ; les calculateurs restent en Java pur, sans Spring ni base). Les entités ne sortent jamais de service : api ne manipule que des DTO. Les DTO sont dans `service/dto` (et non dans `api`) : le service les reçoit et les renvoie sans jamais dépendre de `api` (décision du 2026-12-08 ; le diagramme d'architecture et la séquence 04 les placent encore dans api).
+Dépendances autorisées : api → service → repository. Tous peuvent utiliser domain. **domain ne dépend d'aucun autre package du projet** (les entités portent les annotations JPA ; les calculateurs restent en Java pur, sans Spring ni base). Les entités ne sortent jamais de service : api ne manipule que des DTO. Les DTO sont dans `service/dto` (et non dans `api`) : le service les reçoit et les renvoie sans jamais dépendre de `api` (décision du 2026-12-08 ; diagrammes 03 et 04 mis à jour en V3).
 
 ## 3. Schéma (schema.sql)
 ```sql
@@ -156,7 +156,7 @@ Les dates sont en UTC, avec le suffixe ISO 8601 `Z` (décision du 2026-12-08) : 
 
 `CommandeService.expirer(id)` est `@Transactional` (une transaction par commande) : relire la commande. Si elle n'est plus PENDING ou plus expirée, on ne fait rien. Sinon, `libererStock` pour chaque ligne, statut CANCELLED, `saveAndFlush` (contrôle `@Version` : un conflit annule tout, stock compris).
 
-La planification est active par défaut ; les tests la coupent (`commandes.planificateur.actif=false`, `src/test/resources/config/application.properties`) et appellent `PlanificateurExpiration.executer()` directement. Le diagramme PNG 07 montre encore l'appel direct au repository.
+La planification est active par défaut ; les tests la coupent (`commandes.planificateur.actif=false`, `src/test/resources/config/application.properties`) et appellent `PlanificateurExpiration.executer()` directement. Le diagramme 07 (V3) montre ce passage par le service.
 
 ## 7. Erreurs : GestionnaireErreurs → ProblemDetail
 
