@@ -1,0 +1,175 @@
+# Spécification d'implémentation : référence pour le développement
+
+Document opérationnel tiré du `Dossier analyse et conception.md` (le « pourquoi » se trouve là-bas). **Ne rien implémenter qui ne figure pas ici.** Si un cas n'est pas couvert, demander avant de coder.
+
+> **Langue du code : français** (classes, méthodes, endpoints, JSON). Seuls les suffixes techniques Spring (`Controller`, `Service`, `Repository`) et les exceptions du framework restent en anglais.
+
+## 1. Stack et lancement
+- Java 21, Spring Boot 4.2.0, Maven wrapper (`./mvnw`).
+- Starters : web, data-jpa, validation, test. Dépendance `com.h2database:h2` (runtime).
+- H2 en mémoire. `spring.jpa.hibernate.ddl-auto=none`. Le schéma vient de `schema.sql`, les données de départ de `data.sql`.
+- `@EnableScheduling`. Un bean `java.time.Clock` (`Clock.systemDefaultZone()`), remplacé par une horloge fixe ou mutable en test.
+- **Interdit** : `LocalDateTime.now()` ou `Instant.now()` sans passer par la `Clock` injectée.
+
+## 2. Packages
+```
+api/         CommandeController, DTO (records), GestionnaireErreurs
+service/     CommandeService
+domain/      entités JPA, énumérations, CalculateurRemises, CalculateurFraisPort, exceptions métier
+repository/  ClientRepository, ProduitRepository, CommandeRepository
+scheduler/   PlanificateurExpiration
+config/      ClockConfig
+```
+Dépendances autorisées : api → service → repository. Tous peuvent utiliser domain. **domain ne dépend de rien.** Les entités ne sortent jamais de service : api ne manipule que des DTO.
+
+## 3. Schéma (schema.sql)
+```sql
+CREATE TABLE client (
+  id_client BIGINT PRIMARY KEY,
+  statut_client VARCHAR(10) NOT NULL CHECK (statut_client IN ('STANDARD','PREMIUM','VIP'))
+);
+CREATE TABLE produit (
+  id_produit BIGINT PRIMARY KEY,
+  prix_unitaire DECIMAL(10,2) NOT NULL CHECK (prix_unitaire >= 0),
+  poids_unitaire DECIMAL(10,3) NOT NULL CHECK (poids_unitaire >= 0),
+  stock_disponible INT NOT NULL CHECK (stock_disponible >= 0)
+);
+CREATE TABLE commande (
+  id_commande BIGINT AUTO_INCREMENT PRIMARY KEY,
+  date_creation TIMESTAMP NOT NULL,
+  statut VARCHAR(10) NOT NULL CHECK (statut IN ('PENDING','CONFIRMED','CANCELLED')),
+  zone_livraison VARCHAR(10) NOT NULL CHECK (zone_livraison IN ('FRANCE','EUROPE','MONDE')),
+  montant_total DECIMAL(10,2) NOT NULL CHECK (montant_total >= 0),
+  version INT NOT NULL DEFAULT 0,
+  id_client BIGINT NOT NULL REFERENCES client(id_client)
+);
+CREATE TABLE ligne_commande (
+  id_commande BIGINT NOT NULL REFERENCES commande(id_commande),
+  id_produit BIGINT NOT NULL REFERENCES produit(id_produit),
+  quantite INT NOT NULL CHECK (quantite > 0),
+  prix_unitaire DECIMAL(10,2) NOT NULL,
+  poids_unitaire DECIMAL(10,3) NOT NULL,
+  PRIMARY KEY (id_commande, id_produit)
+);
+CREATE INDEX idx_commande_client ON commande(id_client);
+CREATE INDEX idx_commande_statut_date ON commande(statut, date_creation);
+```
+`data.sql` contient au moins un client de chaque statut et quelques produits de poids et de prix variés, dont un avec un stock faible.
+
+## 4. Règles de calcul (domain, Java pur)
+Tous les montants sont des `BigDecimal`, avec `setScale(2, RoundingMode.HALF_UP)` après chaque remise.
+
+**CalculateurRemises.calculerMontantRemise(montantProduits, statutClient)**
+1. `montantProduits = Σ (quantite × prix_unitaire)`
+2. Remise client : STANDARD 0 %, PREMIUM 5 %, VIP 10 %. On obtient `apresRemiseClient`.
+3. Si `apresRemiseClient > 100` (strictement) : `apresRemiseClient × 0,95`.
+4. `max(résultat, 0)`.
+
+**CalculateurFraisPort.calculerFraisPort(poidsTotalKg, zone, montantRemise)**
+- `kg = ceil(poidsTotalKg)` (un kg entamé est facturé comme un kg complet).
+- FRANCE : si `montantRemise > 150` (strictement), 0 €. Sinon `max(0, kg − 1) × 2 €`.
+- EUROPE : `5 € + kg × 3 €`.
+- MONDE : `15 € + kg × 5 €`.
+
+`montant_total = montantRemise + fraisPort`
+
+**Cas de test obligatoires (à compléter) :**
+
+| Cas | Attendu |
+|---|---|
+| STANDARD, 80 € | 80,00 (aucune remise) |
+| PREMIUM, 100 € | 95,00 (95 ≤ 100, pas de 5 % supplémentaire) |
+| VIP, 200 € | 200 × 0,9 = 180 > 100, donc 180 × 0,95 = 171,00 |
+| STANDARD, 100 € pile | 100,00 (seuil strict) |
+| FRANCE, 1,0 kg | 0 € |
+| FRANCE, 1,2 kg | ceil → 2 kg, (2 − 1) × 2 = 2 € |
+| FRANCE, 3 kg, montant remisé 150,00 | 4 € (150 n'est pas > 150) |
+| FRANCE, 3 kg, montant remisé 150,01 | 0 € |
+| EUROPE, 2,3 kg | 5 + 3 × 3 = 14 € |
+| MONDE, 0,5 kg | 15 + 1 × 5 = 20 € |
+
+## 5. Endpoints
+
+### 5.1 `POST /api/commandes` : créer une commande
+Requête :
+```json
+{ "clientId": 1, "zoneLivraison": "FRANCE", "lignes": [ { "produitId": 7, "quantite": 2 } ] }
+```
+Validation `@Valid` (400) : `clientId` non nul, `zoneLivraison` non nulle et connue, `lignes` non vide, `produitId` non nul, `quantite >= 1`.
+
+`CommandeService.creer` est entièrement `@Transactional` :
+1. `ClientRepository.findById`, sinon `ClientIntrouvableException` (404).
+2. Fusionner les lignes du même produit (somme des quantités).
+3. `ProduitRepository.findAllById(ids)` en **une seule requête**. S'il manque un id : `ProduitIntrouvableException` (404, ids listés dans le message).
+4. Calculer le montant des produits, le montant remisé, le poids total, les frais de port et le total (section 4).
+5. Pour chaque produit : `reserverStock(id, q)`, puis :
+   ```sql
+   UPDATE produit SET stock_disponible = stock_disponible - :q WHERE id_produit = :id AND stock_disponible >= :q
+   ```
+   (`@Modifying`). S'il renvoie 0 : `StockInsuffisantException` (409, produit concerné). La transaction est annulée en entier.
+6. Créer la `Commande` : statut PENDING, `date_creation = LocalDateTime.now(clock)`, lignes avec **prix et poids copiés du produit**. Puis `save`.
+7. Réponse **201**, `Location: /api/commandes/{id}`, corps `CommandeReponse`.
+
+### 5.2 `GET /api/commandes/{id}` : consulter
+`findById`, sinon 404. Réponse 200 avec `CommandeReponse`. Lecture seule (`@Transactional(readOnly = true)`).
+
+### 5.3 `GET /api/clients/{clientId}/commandes` : lister les commandes d'un client
+Client inexistant : 404. Sinon 200 avec la liste de `CommandeReponse`, éventuellement vide, triée par `date_creation` décroissante. Requête `findByClientId` (index `idx_commande_client`).
+
+### 5.4 `POST /api/commandes/{id}/confirmer` : confirmer
+`@Transactional(noRollbackFor = ReservationExpireeException.class)` :
+1. `findById`, sinon 404.
+2. Si `statut != PENDING` : `TransitionInterditeException` (409).
+3. Si `now(clock) >= date_creation + 15 min` : pour chaque ligne `libererStock`, puis statut CANCELLED, `save`, et `ReservationExpireeException` (409). **La libération est conservée** grâce à `noRollbackFor`.
+4. Sinon statut CONFIRMED, `save`. **Aucune action sur le stock.**
+5. Conflit `@Version` (`ObjectOptimisticLockingFailureException`) : 409.
+6. Réponse 200 avec `CommandeReponse`.
+
+### 5.5 `POST /api/commandes/{id}/annuler` : annuler
+`@Transactional` :
+1. `findById`, sinon 404.
+2. Si le statut n'est ni PENDING ni CONFIRMED : `TransitionInterditeException` (409, « déjà annulée »).
+3. Si `now(clock) >= date_creation + 24 h` : `DelaiAnnulationDepasseException` (409).
+4. Pour chaque ligne : `libererStock(id, q)`, puis :
+   ```sql
+   UPDATE produit SET stock_disponible = stock_disponible + :q WHERE id_produit = :id
+   ```
+   Même requête pour PENDING et CONFIRMED.
+5. Statut CANCELLED, `save`. Un conflit `@Version` donne 409 et un rollback.
+6. Réponse 200 avec `CommandeReponse`.
+
+### CommandeReponse
+```json
+{ "id": 12, "clientId": 1, "statut": "PENDING", "zoneLivraison": "FRANCE",
+  "dateCreation": "2026-12-08T18:00:00", "montantTotal": 171.00,
+  "lignes": [ { "produitId": 7, "quantite": 2, "prixUnitaire": 100.00, "poidsUnitaire": 0.500 } ] }
+```
+
+## 6. Déclencheur temporel
+`PlanificateurExpiration` (classe séparée du service), `@Scheduled(fixedDelay = 10000)` :
+1. `limite = now(clock) − 15 min`
+2. `CommandeRepository.findIdsExpirees(PENDING, limite)` : `WHERE statut = 'PENDING' AND date_creation <= :limite`
+3. Pour chaque id : `try { orderService.expirer(id) } catch (Exception e) { log.warn(...) }`. On continue toujours.
+
+`CommandeService.expirer(id)` est `@Transactional` (une transaction par commande) : relire la commande. Si elle n'est plus PENDING ou plus expirée, on ne fait rien. Sinon, `libererStock` pour chaque ligne, statut CANCELLED, `save` (contrôle `@Version`).
+
+## 7. Erreurs : GestionnaireErreurs → ProblemDetail
+
+| Exception | HTTP |
+|---|---|
+| `MethodArgumentNotValidException`, `HttpMessageNotReadableException` (énumération inconnue, JSON invalide) | 400 |
+| `ClientIntrouvableException`, `ProduitIntrouvableException`, `CommandeIntrouvableException` | 404 |
+| `StockInsuffisantException`, `TransitionInterditeException`, `ReservationExpireeException`, `DelaiAnnulationDepasseException`, `ObjectOptimisticLockingFailureException` | 409 |
+| Toute autre exception | 500, avec un message générique (aucune stack trace exposée) |
+
+Chaque réponse contient `status`, `title` et un `detail` lisible (par exemple « Stock insuffisant pour le produit 7 : 2 demandés, 1 disponible »).
+
+## 8. Tests minimum (la fiche exige remises, frais de port, stock, annulation)
+- **Unitaires (JUnit pur)** : `CalculateurRemisesTest`, `CalculateurFraisPortTest`, avec les cas du tableau de la section 4.
+- **Intégration (`@SpringBootTest` + MockMvc, Clock contrôlable)** :
+  - Création OK : 201, stock décrémenté, total correct.
+  - Stock insuffisant : 409, et **aucun** stock modifié (y compris sur les autres lignes).
+  - Client ou produit inconnu : 404. Requête invalide : 400.
+  - Confirmation dans les 15 min : 200 CONFIRMED. Après 15 min : 409, CANCELLED, stock rendu.
+  - Annulation PENDING : stock rendu. Annulation CONFIRMED : stock rendu. Après 24 h : 409. Déjà annulée : 409.
+  - Expiration : après 15 min, `expirer` fait passer en CANCELLED et rend le stock. Une commande confirmée n'est pas touchée.
