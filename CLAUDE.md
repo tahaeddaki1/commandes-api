@@ -15,7 +15,7 @@ Analyse et conception **terminées et validées**. Phase actuelle : **développe
 En cas de contradiction, la fiche prime, puis la spécification. Ne jamais recopier la spécification ici : y renvoyer.
 
 ## 3. Commandes
-Stack (spécification, section 1) : Java 21, Spring Boot 4.2.0, Maven wrapper. _Le squelette Maven n'existe pas encore : vérifier ces commandes dès sa création._
+Stack (spécification, section 1) : Java 21, Spring Boot 4.2.0, Maven wrapper (Maven 3.10.2). Package racine : `com.exemple.commandes`. Spring Boot 4 : starter `spring-boot-starter-webmvc` (et non `-web`), starters de test séparés par module (`*-test`).
 - Lancer : `./mvnw spring-boot:run`
 - Builder : `./mvnw clean package`
 - Tous les tests : `./mvnw test`
