@@ -8,7 +8,7 @@ Document opérationnel tiré du `Dossier analyse et conception.md` (le « pourqu
 - Java 21, Spring Boot 4.2.0, Maven wrapper (`./mvnw`).
 - Starters : web, data-jpa, validation, test. Dépendance `com.h2database:h2` (runtime).
 - H2 en mémoire. `spring.jpa.hibernate.ddl-auto=none`. Le schéma vient de `schema.sql`, les données de départ de `data.sql`.
-- `@EnableScheduling`. Un bean `java.time.Clock` en **UTC** (`Clock.systemUTC()`), remplacé par une horloge fixe ou mutable en test. Les dates (`date_creation`, `dateCreation` en JSON) sont donc en UTC : en heure locale, le changement d'heure fausserait les délais de 15 min et de 24 h (décision du 2026-12-08).
+- `@EnableScheduling`, porté par `config.PlanificationConfig` : actif par défaut, coupé en test par `commandes.planificateur.actif=false` (voir §6). Un bean `java.time.Clock` en **UTC** (`Clock.systemUTC()`), remplacé par une horloge fixe ou mutable en test. Les dates (`date_creation`, `dateCreation` en JSON) sont donc en UTC : en heure locale, le changement d'heure fausserait les délais de 15 min et de 24 h (décision du 2026-12-08).
 - **Interdit** : `LocalDateTime.now()` ou `Instant.now()` sans passer par la `Clock` injectée.
 
 ## 2. Packages
@@ -148,12 +148,13 @@ Les dates sont en UTC, avec le suffixe ISO 8601 `Z` (décision du 2026-12-08) : 
 ```
 
 ## 6. Déclencheur temporel
-`PlanificateurExpiration` (classe séparée du service), `@Scheduled(fixedDelay = 10000)` :
-1. `limite = now(clock) − 15 min`
-2. `CommandeRepository.findIdsExpirees(PENDING, limite)` : `WHERE statut = 'PENDING' AND date_creation <= :limite`
-3. Pour chaque id : `try { orderService.expirer(id) } catch (Exception e) { log.warn(...) }`. On continue toujours.
+`PlanificateurExpiration` (classe séparée du service), `@Scheduled(fixedDelay = 10000)`. Il ne connaît que `CommandeService` (décision du 2026-12-08 : « scheduler appelle service », CLAUDE.md §4 ; la définition de « expirée » et l'heure UTC restent dans le service, comme pour la confirmation) :
+1. `CommandeService.idsCommandesExpirees()` : `limite = maintenant UTC − 15 min`, puis `CommandeRepository.findIdsExpirees(PENDING, limite)` : `WHERE statut = 'PENDING' AND date_creation <= :limite` (borne comprise, comme la confirmation).
+2. Pour chaque id : `try { commandeService.expirer(id) } catch (Exception e) { log.warn(...) }`. On continue toujours.
 
-`CommandeService.expirer(id)` est `@Transactional` (une transaction par commande) : relire la commande. Si elle n'est plus PENDING ou plus expirée, on ne fait rien. Sinon, `libererStock` pour chaque ligne, statut CANCELLED, `save` (contrôle `@Version`).
+`CommandeService.expirer(id)` est `@Transactional` (une transaction par commande) : relire la commande. Si elle n'est plus PENDING ou plus expirée, on ne fait rien. Sinon, `libererStock` pour chaque ligne, statut CANCELLED, `saveAndFlush` (contrôle `@Version` : un conflit annule tout, stock compris).
+
+La planification est active par défaut ; les tests la coupent (`commandes.planificateur.actif=false`, `src/test/resources/config/application.properties`) et appellent `PlanificateurExpiration.executer()` directement. Le diagramme PNG 07 montre encore l'appel direct au repository.
 
 ## 7. Erreurs : GestionnaireErreurs → ProblemDetail
 

@@ -260,6 +260,24 @@ class ConfirmationAnnulationCommandeTest {
 	 * séparée qui valide (version 1), puis exécute {@code perimee} dans la première transaction, sur la lecture
 	 * périmée gardée en cache par JPA.
 	 */
+	/**
+	 * Expiration (déclencheur, spécification §6) fondée sur une lecture périmée : le client a annulé entre-temps
+	 * et le stock est déjà rendu. Le conflit @Version doit éclater dans expirer et annuler tout, stock compris.
+	 */
+	@Test
+	void expirerSurUneLecturePerimeeEchoueSansRendreLeStockDeuxFois() throws Exception {
+		int stockInitial = stock();
+		long id = creerCommande();
+		horloge.avancer(Duration.ofMinutes(15));
+
+		assertThatThrownBy(() -> transactionPerimee(id, () -> commandeService.annuler(id), () -> commandeService.expirer(id)))
+				.isInstanceOf(ObjectOptimisticLockingFailureException.class)
+				.hasStackTraceContaining("CommandeService.expirer");
+
+		assertThat(statutEnBase(id)).isEqualTo("CANCELLED");
+		assertThat(stock()).isEqualTo(stockInitial);
+	}
+
 	private void transactionPerimee(long id, Runnable concurrente, Runnable perimee) {
 		TransactionTemplate premiere = new TransactionTemplate(transactions);
 		TransactionTemplate seconde = new TransactionTemplate(transactions);

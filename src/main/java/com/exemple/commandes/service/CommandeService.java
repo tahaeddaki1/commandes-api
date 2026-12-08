@@ -171,6 +171,35 @@ public class CommandeService {
 		return CommandeReponse.depuis(commandeRepository.saveAndFlush(commande));
 	}
 
+	/**
+	 * Commandes encore en attente 15 minutes ou plus après leur création (spécification §6) : même borne
+	 * que la confirmation (date_creation <= maintenant − 15 min). Lecture seule.
+	 */
+	@Transactional(readOnly = true)
+	public List<Long> idsCommandesExpirees() {
+		return commandeRepository.findIdsExpirees(StatutCommande.PENDING, maintenantUtc().minus(DELAI_CONFIRMATION));
+	}
+
+	/**
+	 * Expire une commande (spécification §6), dans sa propre transaction. Elle est relue : si entre-temps elle a été
+	 * confirmée ou annulée, ou si elle n'est plus expirée, rien n'est fait. Sinon, son stock est rendu et elle passe
+	 * en CANCELLED. Un conflit @Version (confirmation au même instant) annule tout, stock compris.
+	 *
+	 * @return true si la commande a été expirée
+	 */
+	@Transactional
+	public boolean expirer(Long commandeId) {
+		Commande commande = commandeRepository.findById(commandeId).orElse(null);
+		if (commande == null || commande.getStatut() != StatutCommande.PENDING
+				|| !delaiEcoule(commande, DELAI_CONFIRMATION)) {
+			return false;
+		}
+		libererStock(commande);
+		commande.setStatut(StatutCommande.CANCELLED);
+		commandeRepository.saveAndFlush(commande);
+		return true;
+	}
+
 	private Commande trouver(Long commandeId) {
 		return commandeRepository.findById(commandeId).orElseThrow(() -> new CommandeIntrouvableException(commandeId));
 	}
