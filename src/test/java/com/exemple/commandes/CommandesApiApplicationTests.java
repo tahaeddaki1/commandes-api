@@ -3,6 +3,7 @@ package com.exemple.commandes;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.time.Clock;
+import java.time.ZoneOffset;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -19,9 +20,10 @@ class CommandesApiApplicationTests {
 	@Autowired
 	private JdbcTemplate jdbc;
 
+	/** UTC : pas de changement d'heure, donc les délais de 15 min et de 24 h restent exacts toute l'année. */
 	@Test
-	void fournitUneClock() {
-		assertThat(clock).isNotNull();
+	void fournitUneClockEnUtc() {
+		assertThat(clock.getZone()).isEqualTo(ZoneOffset.UTC);
 	}
 
 	@Test

@@ -29,7 +29,7 @@ Les entités ne sortent jamais de `service` : `api` ne manipule que des DTO, ran
 ## 5. Conventions obligatoires
 - Code en **français** (classes, méthodes, endpoints, JSON). Seuls les suffixes Spring (`Controller`, `Service`, `Repository`) et les exceptions du framework restent en anglais.
 - Montants : `BigDecimal`, `setScale(2, RoundingMode.HALF_UP)` après chaque remise.
-- Temps : toujours `LocalDateTime.now(clock)` avec la `Clock` injectée. `now()` sans horloge est interdit.
+- Temps : toujours à partir de la `Clock` injectée, en UTC (`LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC)`, voir `CommandeService.maintenantUtc`). `now()` sans horloge est interdit. En JSON, les dates portent le suffixe `Z`.
 - DTO en `record`, mapping manuel. Pas de Lombok, pas de MapStruct.
 - Erreurs : un seul `GestionnaireErreurs` (`@RestControllerAdvice`) qui renvoie un `ProblemDetail` (400 / 404 / 409, message clair, aucune stack trace).
 - Calculateurs (`CalculateurRemises`, `CalculateurFraisPort`) en Java pur, sans Spring ni base de données.

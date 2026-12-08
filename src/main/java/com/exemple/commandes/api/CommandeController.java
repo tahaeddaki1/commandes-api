@@ -39,6 +39,16 @@ public class CommandeController {
 		return commandeService.consulter(id);
 	}
 
+	@PostMapping("/commandes/{id}/confirmer")
+	public CommandeReponse confirmer(@PathVariable Long id) {
+		return commandeService.confirmer(id);
+	}
+
+	@PostMapping("/commandes/{id}/annuler")
+	public CommandeReponse annuler(@PathVariable Long id) {
+		return commandeService.annuler(id);
+	}
+
 	@GetMapping("/clients/{clientId}/commandes")
 	public List<CommandeReponse> listerParClient(@PathVariable Long clientId) {
 		return commandeService.listerParClient(clientId);

@@ -13,7 +13,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import java.time.Clock;
 import java.time.Instant;
-import java.time.ZoneId;
+import java.time.ZoneOffset;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -39,7 +39,7 @@ import com.jayway.jsonpath.JsonPath;
 class CreationConsultationCommandeTest {
 
 	/**
-	 * 17:00 UTC = 18:00 à Paris. Les nanosecondes sont volontaires : la base ne garde que les microsecondes,
+	 * 17:00 UTC, comme l'horloge de production (ClockConfig). Les nanosecondes sont volontaires : la base ne garde que les microsecondes,
 	 * la date renvoyée à la création doit donc déjà être tronquée pour être identique à celle relue ensuite.
 	 */
 	@TestConfiguration
@@ -47,7 +47,7 @@ class CreationConsultationCommandeTest {
 		@Bean
 		@Primary
 		Clock horlogeDeTest() {
-			return Clock.fixed(Instant.parse("2026-12-08T17:00:00.123456789Z"), ZoneId.of("Europe/Paris"));
+			return Clock.fixed(Instant.parse("2026-12-08T17:00:00.123456789Z"), ZoneOffset.UTC);
 		}
 	}
 
@@ -74,7 +74,7 @@ class CreationConsultationCommandeTest {
 				.andExpect(jsonPath("$.clientId").value(3))
 				.andExpect(jsonPath("$.statut").value("PENDING"))
 				.andExpect(jsonPath("$.zoneLivraison").value("FRANCE"))
-				.andExpect(jsonPath("$.dateCreation").value("2026-12-08T18:00:00.123456"))
+				.andExpect(jsonPath("$.dateCreation").value("2026-12-08T17:00:00.123456Z"))
 				.andExpect(jsonPath("$.montantTotal").value(153.26))
 				.andExpect(jsonPath("$.lignes", hasSize(2)))
 				.andExpect(jsonPath("$.lignes[?(@.produitId == 2)].prixUnitaire").value(49.90))
@@ -243,7 +243,7 @@ class CreationConsultationCommandeTest {
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.id").value(id))
 				.andExpect(jsonPath("$.clientId").value(3))
-				.andExpect(jsonPath("$.dateCreation").value("2026-12-08T18:00:00.123456"))
+				.andExpect(jsonPath("$.dateCreation").value("2026-12-08T17:00:00.123456Z"))
 				.andExpect(jsonPath("$.lignes", hasSize(1)));
 	}
 

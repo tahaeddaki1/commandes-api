@@ -16,6 +16,7 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.web.HttpMediaTypeNotAcceptableException;
 import org.springframework.web.HttpMediaTypeNotSupportedException;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
@@ -28,8 +29,11 @@ import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 import com.exemple.commandes.domain.ClientIntrouvableException;
 import com.exemple.commandes.domain.CommandeIntrouvableException;
+import com.exemple.commandes.domain.DelaiAnnulationDepasseException;
 import com.exemple.commandes.domain.ProduitIntrouvableException;
+import com.exemple.commandes.domain.ReservationExpireeException;
 import com.exemple.commandes.domain.StockInsuffisantException;
+import com.exemple.commandes.domain.TransitionInterditeException;
 
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.exc.MismatchedInputException;
@@ -53,9 +57,20 @@ public class GestionnaireErreurs extends ResponseEntityExceptionHandler {
 		return probleme(HttpStatus.NOT_FOUND, e.getMessage());
 	}
 
-	@ExceptionHandler(StockInsuffisantException.class)
+	@ExceptionHandler({ StockInsuffisantException.class, TransitionInterditeException.class,
+			ReservationExpireeException.class, DelaiAnnulationDepasseException.class })
 	ProblemDetail conflit(RuntimeException e) {
 		return probleme(HttpStatus.CONFLICT, e.getMessage());
+	}
+
+	/**
+	 * Conflit @Version : deux opérations ont modifié la même commande en même temps (spécification §5.4, §5.5).
+	 * Classe parente de Spring (ObjectOptimisticLockingFailureException en hérite) : tout conflit donne 409.
+	 */
+	@ExceptionHandler(OptimisticLockingFailureException.class)
+	ProblemDetail conflitDeVersion(OptimisticLockingFailureException e) {
+		return probleme(HttpStatus.CONFLICT,
+				"La commande a été modifiée en même temps par une autre opération : relire la commande puis réessayer");
 	}
 
 	@ExceptionHandler(Exception.class)

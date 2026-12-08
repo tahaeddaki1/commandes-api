@@ -8,7 +8,7 @@ Document opérationnel tiré du `Dossier analyse et conception.md` (le « pourqu
 - Java 21, Spring Boot 4.2.0, Maven wrapper (`./mvnw`).
 - Starters : web, data-jpa, validation, test. Dépendance `com.h2database:h2` (runtime).
 - H2 en mémoire. `spring.jpa.hibernate.ddl-auto=none`. Le schéma vient de `schema.sql`, les données de départ de `data.sql`.
-- `@EnableScheduling`. Un bean `java.time.Clock` (`Clock.systemDefaultZone()`), remplacé par une horloge fixe ou mutable en test.
+- `@EnableScheduling`. Un bean `java.time.Clock` en **UTC** (`Clock.systemUTC()`), remplacé par une horloge fixe ou mutable en test. Les dates (`date_creation`, `dateCreation` en JSON) sont donc en UTC : en heure locale, le changement d'heure fausserait les délais de 15 min et de 24 h (décision du 2026-12-08).
 - **Interdit** : `LocalDateTime.now()` ou `Instant.now()` sans passer par la `Clock` injectée.
 
 ## 2. Packages
@@ -140,9 +140,10 @@ Client inexistant : 404. Sinon 200 avec la liste de `CommandeReponse`, éventuel
 6. Réponse 200 avec `CommandeReponse`.
 
 ### CommandeReponse
+Les dates sont en UTC, avec le suffixe ISO 8601 `Z` (décision du 2026-12-08) : un client ne peut pas les prendre pour une heure locale.
 ```json
 { "id": 12, "clientId": 1, "statut": "PENDING", "zoneLivraison": "FRANCE",
-  "dateCreation": "2026-12-08T18:00:00", "montantTotal": 171.00,
+  "dateCreation": "2026-12-08T17:00:00Z", "montantTotal": 171.00,
   "lignes": [ { "produitId": 7, "quantite": 2, "prixUnitaire": 100.00, "poidsUnitaire": 0.500 } ] }
 ```
 
