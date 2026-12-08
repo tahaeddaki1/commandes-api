@@ -46,7 +46,7 @@ Détails et justifications : voir le dossier d'analyse et de conception.
 
 ## 7. Méthode de travail avec l'IA
 - Chaque choix est justifié par une règle de la fiche, citée. Sinon, il est signalé comme hypothèse et soumis à validation.
-- Challenger les propositions au lieu d'acquiescer. Relire sa réponse avant de la proposer (cohérence avec le contexte, contraintes, faisabilité dans l'API).
+- Challenger les propositions, celles de l'utilisateur comme celles de l'IA, au lieu d'acquiescer. Relire sa réponse avant de la proposer (cohérence avec le contexte, contraintes, faisabilité dans l'API).
 - Ne rien implémenter qui ne soit dans la spécification. Si un cas n'est pas couvert, demander avant de coder.
 - Avancer par étapes, chacune validée par l'utilisateur avant de passer à la suivante.
 - Git : une branche par fonctionnalité livrée, créée depuis `main` à jour ; jamais de commit direct sur `main`. Fusion dans `main` (`git merge --ff-only`) puis suppression de la branche, uniquement sur demande. Pas de push sans demande.
