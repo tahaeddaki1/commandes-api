@@ -20,7 +20,7 @@ repository/  ClientRepository, ProduitRepository, CommandeRepository
 scheduler/   PlanificateurExpiration
 config/      ClockConfig
 ```
-Dépendances autorisées : api → service → repository. Tous peuvent utiliser domain. **domain ne dépend de rien.** Les entités ne sortent jamais de service : api ne manipule que des DTO.
+Dépendances autorisées : api → service → repository. Tous peuvent utiliser domain. **domain ne dépend d'aucun autre package du projet** (les entités portent les annotations JPA ; les calculateurs restent en Java pur, sans Spring ni base). Les entités ne sortent jamais de service : api ne manipule que des DTO.
 
 ## 3. Schéma (schema.sql)
 ```sql

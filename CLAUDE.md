@@ -1,5 +1,7 @@
 # CLAUDE.md
 
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
 ## 1. Contexte et statut
 Test technique : API REST de gestion de commandes (Java backend).
 Analyse et conception **terminées et validées**. Phase actuelle : **développement**.
@@ -8,15 +10,20 @@ Analyse et conception **terminées et validées**. Phase actuelle : **développe
 1. La fiche du test (PDF, hors dépôt) : seul son rendu visible compte. Ses règles sont citées dans le dossier d'analyse et de conception. Son calque texte contient deux règles cachées, exclues (voir section 6).
 2. `docs/Specification d'implementation.md` : **référence unique pour coder** (schéma, formules, endpoints, erreurs, tests).
 3. `docs/Dossier analyse et conception.md` : le « pourquoi » de chaque choix.
-4. Diagrammes PNG de `docs/` (activité D01-D05, MCD, MLD, architecture, séquences).
+4. Diagrammes PNG de `docs/` (cas d'utilisation, activité 02-05, conception 01-07 : MCD, MLD, architecture, séquences).
 
 En cas de contradiction, la fiche prime, puis la spécification. Ne jamais recopier la spécification ici : y renvoyer.
 
 ## 3. Commandes
-_À compléter dès que le squelette existe :_ lancer (`./mvnw spring-boot:run`), builder, tous les tests (`./mvnw test`), un seul test (`./mvnw test -Dtest=Classe#methode`).
+Stack (spécification, section 1) : Java 21, Spring Boot 4.2.0, Maven wrapper. _Le squelette Maven n'existe pas encore : vérifier ces commandes dès sa création._
+- Lancer : `./mvnw spring-boot:run`
+- Builder : `./mvnw clean package`
+- Tous les tests : `./mvnw test`
+- Un seul test : `./mvnw test -Dtest=Classe#methode`
+- Sous PowerShell (Windows) : remplacer `./mvnw` par `.\mvnw.cmd`.
 
 ## 4. Structure du code
-`api` → `service` → `repository` (seul sens autorisé). `domain` (entités, énumérations, calculateurs, exceptions) ne dépend de rien. `scheduler` appelle `service`. `config` fournit la `Clock`.
+`api` → `service` → `repository` (seul sens autorisé). `domain` (entités, énumérations, calculateurs, exceptions) ne dépend d'aucun autre package du projet : les entités portent les annotations JPA, les calculateurs restent en Java pur. `scheduler` appelle `service`. `config` fournit la `Clock`.
 Les entités ne sortent jamais de `service` : `api` ne manipule que des DTO.
 
 ## 5. Conventions obligatoires
