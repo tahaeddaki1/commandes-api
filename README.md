@@ -122,7 +122,7 @@ L'intégralité des échanges avec l'IA (livrable 3), dans l'ordre du projet :
 |---|---|---|
 | Analyse initiale et diagramme 01 | ChatGPT | [conversation partagée](https://chatgpt.com/share/6b182dc7-2d24-83ed-af20-1d8aaf94fbce) |
 | Analyse et conception (diagrammes 02 à 05, Merise, architecture, séquences) | Claude | [`docs/conversations/claude-analyse-conception.md`](docs/conversations/claude-analyse-conception.md) |
-| Développement (lots 2 à 4, Postman) | Claude Code | [`docs/conversations/claude-code-developpement.txt`](docs/conversations/claude-code-developpement.txt) |
+| Développement (de `/init` à l'export, lots 1 à 4, Postman) | Claude Code | [`docs/conversations/claude-code-developpement.md`](docs/conversations/claude-code-developpement.md) |
 
 ## Limites connues
 
