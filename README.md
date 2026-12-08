@@ -98,7 +98,7 @@ Chaque point ci-dessous est une proposition de l'IA qui a été relevée, puis c
 
 | # | Proposition de l'IA | Correction | Relevé par |
 |---|---|---|---|
-| 7 | « `domain` ne dépend de rien », alors que les entités JPA y sont. | Règle précisée : aucun autre package du projet. | candidat |
+| 7 | « `domain` ne dépend de rien », alors que les entités JPA y sont. | Règle précisée : aucun autre package du projet. | IA, validé par le candidat |
 | 8 | Conventions de versions précédentes : Spring Boot 3 (starter `web`, packages de test, Jackson 2) et JUnit 5 dans le dossier. | Vérifié dans les jars de Boot 4.2 : `spring-boot-starter-webmvc`, starters `*-test`, `tools.jackson`, JUnit 6 ; documentation mise à jour. | vérification |
 | 9 | DTO dans `api`, alors que la séquence 04 fait recevoir et renvoyer des DTO par le service. | Contradiction de la conception : DTO dans `service/dto`. | IA, tranché par le candidat |
 | 10 | Horloge en heure locale (`Clock.systemDefaultZone()`, spécification d'origine). | Délais faux au changement d'heure : horloge en UTC. | revue de code, tranché par le candidat |
