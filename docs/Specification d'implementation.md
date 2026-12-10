@@ -19,7 +19,7 @@ service/     CommandeService
 domain/      entités JPA, énumérations, CalculateurRemises, CalculateurFraisPort, exceptions métier
 repository/  ClientRepository, ProduitRepository, CommandeRepository
 scheduler/   PlanificateurExpiration
-config/      ClockConfig
+config/      ClockConfig, PlanificationConfig
 ```
 Dépendances autorisées : api → service → repository. Tous peuvent utiliser domain. **domain ne dépend d'aucun autre package du projet** (les entités portent les annotations JPA ; les calculateurs restent en Java pur, sans Spring ni base de données). Les entités ne sortent jamais de service : api ne manipule que des DTO. Les DTO sont dans `service/dto` (et non dans `api`) : le service les reçoit et les renvoie sans jamais dépendre de `api` (décision du 2026-12-08 ; diagrammes 03 et 04 mis à jour en V3).
 
@@ -117,15 +117,15 @@ Validation `@Valid` (400) : `clientId` non nul, `zoneLivraison` non nulle et con
 `findById`, sinon 404. Réponse 200 avec `CommandeReponse`. Lecture seule (`@Transactional(readOnly = true)`).
 
 ### 5.3 `GET /api/clients/{clientId}/commandes` : lister les commandes d'un client
-Client inexistant : 404. Sinon 200 avec la liste de `CommandeReponse`, éventuellement vide, triée par `date_creation` décroissante. Requête `findByClientId` (index `idx_commande_client`).
+Client inexistant : 404. Sinon 200 avec la liste de `CommandeReponse`, éventuellement vide, triée par `date_creation` décroissante, puis par id décroissant à date égale (ordre stable). Requête `findByClientIdOrderByDateCreationDescIdDesc`, lignes chargées dans la même requête (index `idx_commande_client`).
 
 ### 5.4 `POST /api/commandes/{id}/confirmer` : confirmer
 `@Transactional(noRollbackFor = ReservationExpireeException.class)` :
 1. `findById`, sinon 404.
 2. Si `statut != PENDING` : `TransitionInterditeException` (409).
 3. Si maintenant en UTC (`CommandeService.maintenantUtc`) `>= date_creation + 15 min` : pour chaque ligne `libererStock`, puis statut CANCELLED, `saveAndFlush`, et `ReservationExpireeException` (409). **La libération est conservée** grâce à `noRollbackFor`.
-4. Sinon statut CONFIRMED, `save`. **Aucune action sur le stock.**
-5. Conflit `@Version` (`ObjectOptimisticLockingFailureException`) : 409.
+4. Sinon statut CONFIRMED, `saveAndFlush` : un conflit `@Version` éclate dans la méthode, et non au commit. **Aucune action sur le stock.**
+5. Conflit `@Version` (`OptimisticLockingFailureException`) : 409.
 6. Réponse 200 avec `CommandeReponse`.
 
 ### 5.5 `POST /api/commandes/{id}/annuler` : annuler
@@ -138,7 +138,7 @@ Client inexistant : 404. Sinon 200 avec la liste de `CommandeReponse`, éventuel
    UPDATE produit SET stock_disponible = stock_disponible + :q WHERE id_produit = :id
    ```
    Même requête pour PENDING et CONFIRMED.
-5. Statut CANCELLED, `save`. Un conflit `@Version` donne 409 et un rollback.
+5. Statut CANCELLED, `saveAndFlush`. Un conflit `@Version` donne 409 et annule tout, stock compris.
 6. Réponse 200 avec `CommandeReponse`.
 
 ### CommandeReponse : corps des réponses
@@ -152,7 +152,9 @@ Les dates sont en UTC, avec le suffixe ISO 8601 `Z` (décision du 2026-12-08) : 
 ## 6. Déclencheur temporel
 `PlanificateurExpiration` (classe séparée du service), `@Scheduled(fixedDelay = 10000)`. Il ne connaît que `CommandeService` : la définition d'« expirée » et l'heure UTC restent dans le service, comme pour la confirmation (décision du 2026-12-08 : « scheduler appelle service », CLAUDE.md §4). À chaque passage :
 1. `CommandeService.idsCommandesExpirees()` : `limite = maintenant UTC − 15 min`, puis `CommandeRepository.findIdsExpirees(PENDING, limite)` : `WHERE statut = 'PENDING' AND date_creation <= :limite` (borne comprise, comme la confirmation).
-2. Pour chaque id : `try { commandeService.expirer(id) } catch (Exception e) { log.warn(...) }`. Un échec n'arrête jamais le passage.
+2. Pour chaque id, `commandeService.expirer(id)` dans un `try`. Un échec n'arrête jamais le passage :
+   - `OptimisticLockingFailureException` : la commande a été confirmée ou annulée au même instant. C'est un cas normal, la décision du client l'emporte : `log.info`.
+   - Toute autre exception : `log.warn` d'une ligne, trace complète en `debug` (sinon une commande en échec répéterait une trace toutes les 10 s).
 
 `CommandeService.expirer(id)` est `@Transactional` (une transaction par commande) : relire la commande. Si elle n'est plus PENDING ou plus expirée, on ne fait rien. Sinon, `libererStock` pour chaque ligne, statut CANCELLED, `saveAndFlush` (contrôle `@Version` : un conflit annule tout, stock compris).
 
@@ -166,7 +168,7 @@ Code HTTP renvoyé pour chaque exception :
 |---|---|
 | `MethodArgumentNotValidException`, `HttpMessageNotReadableException` (énumération inconnue, JSON invalide) | 400 |
 | `ClientIntrouvableException`, `ProduitIntrouvableException`, `CommandeIntrouvableException` | 404 |
-| `StockInsuffisantException`, `TransitionInterditeException`, `ReservationExpireeException`, `DelaiAnnulationDepasseException`, `ObjectOptimisticLockingFailureException` | 409 |
+| `StockInsuffisantException`, `TransitionInterditeException`, `ReservationExpireeException`, `DelaiAnnulationDepasseException`, `OptimisticLockingFailureException` (dont hérite `ObjectOptimisticLockingFailureException`) | 409 |
 | Erreurs standard de Spring MVC : adresse inconnue, méthode non supportée, `Content-Type` non supporté, format de réponse refusé, paramètre de mauvais type | 404 / 405 / 415 / 406 / 400, comme Spring, avec titre et `detail` en français (décision du 2026-12-08 : un 500 ferait croire à une panne alors que la requête est fausse) |
 | Toute autre exception | 500, avec un message générique (aucune stack trace exposée) |
 

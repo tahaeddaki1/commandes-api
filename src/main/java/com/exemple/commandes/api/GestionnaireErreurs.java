@@ -42,8 +42,8 @@ import tools.jackson.databind.exc.MismatchedInputException;
  * Traduit les erreurs en ProblemDetail (spécification §7) : status, title et un detail lisible, jamais de stack trace.
  * <p>
  * Hérite de ResponseEntityExceptionHandler pour que les erreurs standard de Spring MVC (méthode non supportée,
- * adresse inconnue, id non numérique…) gardent leur code 4xx. Écart assumé avec la spécification §7
- * (« toute autre exception → 500 ») : un 500 ferait croire à une panne alors que c'est la requête qui est fausse.
+ * adresse inconnue, id non numérique…) gardent leur code 4xx, comme le prévoit la spécification §7 : un 500 ferait
+ * croire à une panne alors que c'est la requête qui est fausse.
  * Tous les titres viennent de {@link #titre(HttpStatusCode)}, en français.
  */
 @RestControllerAdvice
