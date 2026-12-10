@@ -1,14 +1,14 @@
 # Spécification d'implémentation : référence pour le développement
 
-Document opérationnel tiré du `Dossier analyse et conception.md` (le « pourquoi » se trouve là-bas). **Ne rien implémenter qui ne figure pas ici.** Si un cas n'est pas couvert, demander avant de coder.
+Document opérationnel tiré du `Dossier analyse et conception.md`, qui donne le « pourquoi » de chaque choix. **Ne rien implémenter qui ne figure pas ici.** Si un cas n'est pas couvert, demander avant de coder.
 
 > **Langue du code : français** (classes, méthodes, endpoints, JSON). Seuls les suffixes techniques Spring (`Controller`, `Service`, `Repository`) et les exceptions du framework restent en anglais.
 
-## 1. Stack et lancement
+## 1. Stack et configuration
 - Java 21, Spring Boot 4.2.0, Maven wrapper (`./mvnw`). Tests : JUnit 6 (fourni par Boot 4.2) et MockMvc.
 - Starters : webmvc, data-jpa, validation, et leurs starters de test (`*-test`), séparés par module depuis Boot 4. Dépendance `com.h2database:h2` (runtime).
-- H2 en mémoire. `spring.jpa.hibernate.ddl-auto=none`. Le schéma vient de `schema.sql`, les données de départ de `data.sql`.
-- `@EnableScheduling`, porté par `config.PlanificationConfig` : actif par défaut, coupé en test par `commandes.planificateur.actif=false` (voir §6). Un bean `java.time.Clock` en **UTC** (`Clock.systemUTC()`), remplacé par une horloge fixe ou mutable en test. Les dates (`date_creation`, `dateCreation` en JSON) sont donc en UTC : en heure locale, le changement d'heure fausserait les délais de 15 min et de 24 h (décision du 2026-12-08).
+- H2 en mémoire, avec `spring.jpa.hibernate.ddl-auto=none` : le schéma vient de `schema.sql`, les données de départ de `data.sql`.
+- `@EnableScheduling`, porté par `config.PlanificationConfig` : actif par défaut, coupé en test par `commandes.planificateur.actif=false` (voir §6). Un bean `java.time.Clock` en UTC (`Clock.systemUTC()`), remplacé par une horloge fixe ou mutable en test. Les dates (`date_creation`, `dateCreation` en JSON) sont donc en UTC : en heure locale, le changement d'heure fausserait les délais de 15 min et de 24 h (décision du 2026-12-08).
 - **Interdit** : `LocalDateTime.now()` ou `Instant.now()` sans passer par la `Clock` injectée.
 
 ## 2. Packages
@@ -21,7 +21,7 @@ repository/  ClientRepository, ProduitRepository, CommandeRepository
 scheduler/   PlanificateurExpiration
 config/      ClockConfig
 ```
-Dépendances autorisées : api → service → repository. Tous peuvent utiliser domain. **domain ne dépend d'aucun autre package du projet** (les entités portent les annotations JPA ; les calculateurs restent en Java pur, sans Spring ni base). Les entités ne sortent jamais de service : api ne manipule que des DTO. Les DTO sont dans `service/dto` (et non dans `api`) : le service les reçoit et les renvoie sans jamais dépendre de `api` (décision du 2026-12-08 ; diagrammes 03 et 04 mis à jour en V3).
+Dépendances autorisées : api → service → repository. Tous peuvent utiliser domain. **domain ne dépend d'aucun autre package du projet** (les entités portent les annotations JPA ; les calculateurs restent en Java pur, sans Spring ni base de données). Les entités ne sortent jamais de service : api ne manipule que des DTO. Les DTO sont dans `service/dto` (et non dans `api`) : le service les reçoit et les renvoie sans jamais dépendre de `api` (décision du 2026-12-08 ; diagrammes 03 et 04 mis à jour en V3).
 
 ## 3. Schéma (schema.sql)
 ```sql
@@ -91,7 +91,7 @@ Tous les montants sont des `BigDecimal`, avec `setScale(2, RoundingMode.HALF_UP)
 
 ## 5. Endpoints
 
-Exemples exécutables de chaque endpoint, nominaux et d'erreur : `requests.http` à la racine (à la place de Swagger, dossier de conception 2.2).
+Le fichier `requests.http`, à la racine, contient des exemples exécutables de chaque endpoint, nominaux et d'erreur. Il remplace Swagger (dossier d'analyse et de conception, 2.2).
 
 ### 5.1 `POST /api/commandes` : créer une commande
 Requête :
@@ -103,15 +103,15 @@ Validation `@Valid` (400) : `clientId` non nul, `zoneLivraison` non nulle et con
 `CommandeService.creer` est entièrement `@Transactional` :
 1. `ClientRepository.findById`, sinon `ClientIntrouvableException` (404).
 2. Fusionner les lignes du même produit (somme des quantités).
-3. `ProduitRepository.findAllById(ids)` en **une seule requête**. S'il manque un id : `ProduitIntrouvableException` (404, ids listés dans le message).
+3. `ProduitRepository.findAllById(ids)` en une seule requête. S'il manque un id : `ProduitIntrouvableException` (404, ids listés dans le message).
 4. Calculer le montant des produits, le montant remisé, le poids total, les frais de port et le total (section 4).
-5. Pour chaque produit : `reserverStock(id, q)`, puis :
+5. Pour chaque produit, `reserverStock(id, q)` exécute :
    ```sql
    UPDATE produit SET stock_disponible = stock_disponible - :q WHERE id_produit = :id AND stock_disponible >= :q
    ```
-   (`@Modifying`). S'il renvoie 0 : `StockInsuffisantException` (409, produit concerné). La transaction est annulée en entier.
-6. Créer la `Commande` : statut PENDING, `date_creation` = maintenant en UTC (à partir de la `Clock`, voir §1), lignes avec **prix et poids copiés du produit**. Puis `save`.
-7. Réponse **201**, `Location: /api/commandes/{id}`, corps `CommandeReponse`.
+   (`@Modifying`). Si elle renvoie 0 : `StockInsuffisantException` (409, produit concerné). La transaction est annulée en entier.
+6. Créer la `Commande` : statut PENDING, `date_creation` = maintenant en UTC (à partir de la `Clock`, voir §1), lignes avec prix et poids copiés du produit. Puis `save`.
+7. Réponse 201, `Location: /api/commandes/{id}`, corps `CommandeReponse`.
 
 ### 5.2 `GET /api/commandes/{id}` : consulter
 `findById`, sinon 404. Réponse 200 avec `CommandeReponse`. Lecture seule (`@Transactional(readOnly = true)`).
@@ -133,7 +133,7 @@ Client inexistant : 404. Sinon 200 avec la liste de `CommandeReponse`, éventuel
 1. `findById`, sinon 404.
 2. Si le statut n'est ni PENDING ni CONFIRMED : `TransitionInterditeException` (409, « déjà annulée »).
 3. Si maintenant en UTC (`CommandeService.maintenantUtc`) `>= date_creation + 24 h` : `DelaiAnnulationDepasseException` (409).
-4. Pour chaque ligne : `libererStock(id, q)`, puis :
+4. Pour chaque ligne, `libererStock(id, q)` exécute :
    ```sql
    UPDATE produit SET stock_disponible = stock_disponible + :q WHERE id_produit = :id
    ```
@@ -141,7 +141,7 @@ Client inexistant : 404. Sinon 200 avec la liste de `CommandeReponse`, éventuel
 5. Statut CANCELLED, `save`. Un conflit `@Version` donne 409 et un rollback.
 6. Réponse 200 avec `CommandeReponse`.
 
-### CommandeReponse
+### CommandeReponse : corps des réponses
 Les dates sont en UTC, avec le suffixe ISO 8601 `Z` (décision du 2026-12-08) : un client ne peut pas les prendre pour une heure locale.
 ```json
 { "id": 12, "clientId": 1, "statut": "PENDING", "zoneLivraison": "FRANCE",
@@ -150,15 +150,17 @@ Les dates sont en UTC, avec le suffixe ISO 8601 `Z` (décision du 2026-12-08) : 
 ```
 
 ## 6. Déclencheur temporel
-`PlanificateurExpiration` (classe séparée du service), `@Scheduled(fixedDelay = 10000)`. Il ne connaît que `CommandeService` (décision du 2026-12-08 : « scheduler appelle service », CLAUDE.md §4 ; la définition de « expirée » et l'heure UTC restent dans le service, comme pour la confirmation) :
+`PlanificateurExpiration` (classe séparée du service), `@Scheduled(fixedDelay = 10000)`. Il ne connaît que `CommandeService` : la définition d'« expirée » et l'heure UTC restent dans le service, comme pour la confirmation (décision du 2026-12-08 : « scheduler appelle service », CLAUDE.md §4). À chaque passage :
 1. `CommandeService.idsCommandesExpirees()` : `limite = maintenant UTC − 15 min`, puis `CommandeRepository.findIdsExpirees(PENDING, limite)` : `WHERE statut = 'PENDING' AND date_creation <= :limite` (borne comprise, comme la confirmation).
-2. Pour chaque id : `try { commandeService.expirer(id) } catch (Exception e) { log.warn(...) }`. On continue toujours.
+2. Pour chaque id : `try { commandeService.expirer(id) } catch (Exception e) { log.warn(...) }`. Un échec n'arrête jamais le passage.
 
 `CommandeService.expirer(id)` est `@Transactional` (une transaction par commande) : relire la commande. Si elle n'est plus PENDING ou plus expirée, on ne fait rien. Sinon, `libererStock` pour chaque ligne, statut CANCELLED, `saveAndFlush` (contrôle `@Version` : un conflit annule tout, stock compris).
 
-La planification est active par défaut ; les tests la coupent (`commandes.planificateur.actif=false`, `src/test/resources/config/application.properties`) et appellent `PlanificateurExpiration.executer()` directement. Le diagramme 07 (V3) montre ce passage par le service.
+La planification est active par défaut ; les tests la coupent (`commandes.planificateur.actif=false`, `src/test/resources/config/application.properties`) et appellent `PlanificateurExpiration.executer()` directement. Le diagramme 07 (V3) montre que le déclencheur passe par le service.
 
 ## 7. Erreurs : GestionnaireErreurs → ProblemDetail
+
+Code HTTP renvoyé pour chaque exception :
 
 | Exception | HTTP |
 |---|---|
@@ -168,13 +170,13 @@ La planification est active par défaut ; les tests la coupent (`commandes.plani
 | Erreurs standard de Spring MVC : adresse inconnue, méthode non supportée, `Content-Type` non supporté, format de réponse refusé, paramètre de mauvais type | 404 / 405 / 415 / 406 / 400, comme Spring, avec titre et `detail` en français (décision du 2026-12-08 : un 500 ferait croire à une panne alors que la requête est fausse) |
 | Toute autre exception | 500, avec un message générique (aucune stack trace exposée) |
 
-Chaque réponse contient `status`, `title` et un `detail` lisible (par exemple « Stock insuffisant pour le produit 7 : 2 demandés, 1 disponible »).
+Chaque réponse d'erreur contient `status`, `title` et un `detail` lisible (par exemple « Stock insuffisant pour le produit 7 : 2 demandés, 1 disponible »).
 
 ## 8. Tests minimum (la fiche exige remises, frais de port, stock, annulation)
 - **Unitaires (JUnit pur)** : `CalculateurRemisesTest`, `CalculateurFraisPortTest`, avec les cas du tableau de la section 4.
 - **Intégration (`@SpringBootTest` + MockMvc, Clock contrôlable)** :
   - Création OK : 201, stock décrémenté, total correct.
-  - Stock insuffisant : 409, et **aucun** stock modifié (y compris sur les autres lignes).
+  - Stock insuffisant : 409, et aucun stock modifié (y compris sur les autres lignes).
   - Client ou produit inconnu : 404. Requête invalide : 400.
   - Confirmation dans les 15 min : 200 CONFIRMED. Après 15 min : 409, CANCELLED, stock rendu.
   - Annulation PENDING : stock rendu. Annulation CONFIRMED : stock rendu. Après 24 h : 409. Déjà annulée : 409.
