@@ -59,7 +59,7 @@ Les fichiers sont dans `docs/`. Dans la suite, les diagrammes d'analyse sont cit
 
 | Flux | Opération atomique | Justification |
 |---|---|---|
-| Création | Vérification du stock de toutes les lignes (quantités cumulées par produit), puis réservation, puis enregistrement en PENDING. | « Impossible de créer une commande si le stock est insuffisant » : sans atomicité, deux commandes simultanées pourraient vendre le même dernier article. |
+| Création | Vérification du stock de toutes les lignes (quantités cumulées par produit), puis réservation, puis enregistrement en PENDING. | « Impossible de créer une commande si le stock disponible est insuffisant » : sans atomicité, deux commandes simultanées pourraient vendre le même dernier article. |
 | Confirmation | Contrôle du statut, contrôle d'expiration, puis passage en CONFIRMED. | Le déclencheur pourrait libérer la réservation entre le contrôle et la confirmation. |
 | Annulation | Contrôles, libération, puis passage en CANCELLED. | Une confirmation simultanée pourrait sinon réussir aussi. |
 | Expiration | Une opération par commande, avec revérification de l'état. | Un échec ne bloque pas les autres commandes. |

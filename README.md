@@ -50,7 +50,7 @@ Le fichier [`requests.http`](requests.http) contient 17 requêtes (cas nominaux 
 
 ## Choix techniques
 
-**Architecture en couches** `api → service → repository`, plus `domain`, `scheduler` et `config`. Une architecture hexagonale aurait été trop lourde pour 5 endpoints (la fiche préfère un code clair à une solution ambitieuse).
+**Architecture en couches** `api → service → repository`, plus `domain`, `scheduler` et `config`. Une architecture hexagonale aurait été trop lourde pour 5 endpoints (la fiche préfère « un code clair, testé et dont vous comprenez les choix, plutôt qu'une solution trop ambitieuse »).
 - `domain` ne dépend d'aucun autre package du projet. Les entités portent les annotations JPA (compromis assumé : pas de double modèle). Les calculateurs de remises et de frais de port sont en Java pur, testés en JUnit simple.
 - Les entités ne sortent jamais du service : l'API ne manipule que des DTO (`record`, mapping manuel), rangés dans `service/dto` pour que le service ne dépende pas de l'API.
 - Un seul `GestionnaireErreurs` (`@RestControllerAdvice`) traduit les exceptions métier en 404 / 409 et garde les codes 4xx des erreurs standard de Spring MVC.

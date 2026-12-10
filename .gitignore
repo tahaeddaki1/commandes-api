@@ -31,3 +31,6 @@ build/
 
 ### VS Code ###
 .vscode/
+
+# Fiche du test (hors dépôt, voir CLAUDE.md)
+/Test technique - Java Backend.pdf
